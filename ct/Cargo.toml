@@ -1,0 +1,35 @@
+[package]
+name = "ct"
+description = "CT volume tools with optional DICOM, NIfTI, processing, synthetic data and CLI features"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["ct", "nifti", "tomography"]
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "ct"
+path = "src/main.rs"
+required-features = ["cli"]
+doc = false
+
+[features]
+default = ["dicom", "nifti", "process", "fake", "cli"]
+dicom = ["dep:ct-dicom"]
+nifti = ["dep:ct-nifti"]
+process = ["dep:ct-process"]
+fake = ["dep:ct-fake"]
+cli = ["dep:ct-cli"]
+
+[dependencies]
+ct-core = { version = "0.1.0", path = "../ct-core" }
+ct-fake = { version = "0.1.0", path = "../ct-fake", optional = true }
+ct-nifti = { version = "0.1.0", path = "../ct-nifti", optional = true }
+ct-process = { version = "0.1.0", path = "../ct-process", optional = true }
+ct-cli = { version = "0.1.0", path = "../ct-cli", optional = true }
+ct-dicom = { version = "0.1.0", path = "../ct-dicom", optional = true }

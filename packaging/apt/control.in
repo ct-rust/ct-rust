@@ -1,0 +1,10 @@
+Package: ct
+Version: $version
+Architecture: $arch
+Maintainer: CT Rust contributors <ct-rust@users.noreply.github.com>
+Section: science
+Priority: optional
+Homepage: https://ct-rust.github.io/
+Description: NIfTI image tools for computed tomography
+ Generate synthetic volumes, inspect and convert 3D images,
+ normalize intensities and write binary masks.

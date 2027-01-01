@@ -1,0 +1,19 @@
+#!/bin/sh
+# Publish the standalone documentation repo without force-pushing.
+set -eu
+cd "$(dirname "$0")/.."
+repo=ct-rust/ct-rust.github.io
+dest=target/ct-rust.github.io
+if ! gh repo view "$repo" >/dev/null 2>&1; then
+    gh repo create "$repo" --public --description "Computed tomography tools for Rust"
+fi
+if [ ! -d "$dest/.git" ]; then
+    gh repo clone "$repo" "$dest"
+    git -C "$dest" branch -M main
+fi
+bin/export-pages
+git -C "$dest" push "git@github.com:$repo.git" HEAD:main
+if ! gh api "repos/$repo/pages" >/dev/null 2>&1; then
+    gh api --method POST "repos/$repo/pages" -f build_type=workflow
+    gh workflow run deploy.yml --repo "$repo" --ref main
+fi

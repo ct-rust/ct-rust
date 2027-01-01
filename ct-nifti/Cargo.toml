@@ -1,0 +1,20 @@
+[package]
+name = "ct-nifti"
+description = "Read and write single-file NIfTI-1 CT volumes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["ct", "nifti", "tomography"]
+
+[lints]
+workspace = true
+
+[dependencies]
+ct-core = { version = "0.1.0", path = "../ct-core" }
+nifti = "0.18"
+ndarray = "0.17"
+flate2 = "1"
+tempfile = "3"

@@ -1,0 +1,20 @@
+[package]
+name = "ct-dicom"
+description = "Import classic or Enhanced DICOM CT and export binary DICOM SEG masks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["ct", "dicom", "tomography"]
+
+[lints]
+workspace = true
+
+[dependencies]
+ct-core = { version = "0.1.0", path = "../ct-core" }
+jpeg-decoder = { version = "0.3.2", default-features = false }
+getrandom = "0.4"
+tempfile = "3"
+time = "0.3"

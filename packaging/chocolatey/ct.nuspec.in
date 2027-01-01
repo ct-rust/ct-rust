@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>ct</id>
+    <version>$version</version>
+    <title>CT Rust</title>
+    <authors>CT Rust contributors</authors>
+    <projectUrl>https://ct-rust.github.io/</projectUrl>
+    <licenseUrl>https://github.com/ct-rust/ct-rust/blob/ct-v$version/LICENSE.md</licenseUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <tags>ct nifti imaging cli</tags>
+    <summary>Read and write NIfTI volumes from the command line.</summary>
+    <description>Generate synthetic CT data, inspect voxel statistics, normalize intensities and threshold 3D volumes. Includes the Windows x64 executable.</description>
+  </metadata>
+  <files>
+    <file src="tools\**" target="tools" />
+  </files>
+</package>
