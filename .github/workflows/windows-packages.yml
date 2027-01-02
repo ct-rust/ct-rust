@@ -71,9 +71,32 @@ jobs:
           name: windows-community
           path: target/windows/
           if-no-files-found: error
+  reproduce:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: stable
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-community
+          path: target/tested
+      - name: Compare the Linux rebuild with the Windows-tested packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CT_RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          gh release download "$CT_RELEASE_TAG" -D target/dist -p SHA256SUMS -p '*-pc-windows-gnu.zip'
+          cargo xtask windows-packages
+          git diff --no-index --exit-code --stat target/tested target/windows
   publish:
     if: inputs.publish_chocolatey && github.ref == 'refs/heads/main'
-    needs: test
+    needs: reproduce
     runs-on: windows-latest
     timeout-minutes: 10
     steps:

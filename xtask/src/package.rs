@@ -14,12 +14,13 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const DIST: &str = "target/dist";
 pub const ARCHES: [&str; 2] = ["amd64", "arm64"];
 const LICENSE: &[u8] = include_bytes!("../../LICENSE.md");
+const WINDOWS: &str = "x86_64-pc-windows-gnu";
 const TARGETS: [(&str, &str); 5] = [
     ("mac_arm", "aarch64-apple-darwin"),
     ("mac_intel", "x86_64-apple-darwin"),
     ("linux_arm", "aarch64-unknown-linux-musl"),
     ("linux_intel", "x86_64-unknown-linux-musl"),
-    ("windows", "x86_64-pc-windows-gnu"),
+    ("windows", WINDOWS),
 ];
 fn base() -> String {
     format!("https://github.com/ct-rust/ct-rust/releases/download/ct-v{VERSION}")
@@ -102,13 +103,17 @@ fn zip_bytes(files: &[(&str, &[u8])]) -> Result<Vec<u8>> {
     for &(name, b) in files {
         zip.start_file(
             name,
-            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
+            // Keep the ZIP platform field identical on Windows and cross-build hosts.
+            SimpleFileOptions::default()
+                .system(zip::System::Dos)
+                .compression_method(zip::CompressionMethod::Deflated),
         )?;
         zip.write_all(b)?;
     }
     Ok(zip.finish()?.into_inner())
 }
-fn nupkg(binary: &[u8], archive: &str) -> Result<Vec<u8>> {
+fn nupkg(binary: &[u8]) -> Result<Vec<u8>> {
+    let archive = archive(WINDOWS);
     let verification = format!(
         "1. Download the official Windows x64 archive from {}/{archive}\n\
          2. Extract ct.exe and run Get-FileHash .\\ct.exe -Algorithm SHA256 in PowerShell.\n\
@@ -152,12 +157,12 @@ fn check_chocolatey(pkg: &[u8], exe: &[u8]) -> Result<()> {
         "Chocolatey verification instructions have the wrong digest"
     );
     // The immutable ct-v0.1.1 asset predates the community metadata. Accept
-    // those exact bytes only, and require the current template for any rebuild.
+    // those exact bytes only. Check the entire archive for any rebuild so
+    // unexpected executable files and install hooks cannot go unnoticed.
     const RELEASE_011: &str = "8024615aac91921e0946c593df6ed7e041079d3d0cdb20cfdfb3c16810cf34f3";
     ensure!(
-        unzip(pkg, "ct.nuspec")? == template("chocolatey/ct.nuspec.in")?.as_bytes()
-            || (VERSION == "0.1.1" && digest(pkg) == RELEASE_011),
-        "unexpected Chocolatey package metadata"
+        (VERSION == "0.1.1" && digest(pkg) == RELEASE_011) || pkg == nupkg(exe)?,
+        "Chocolatey archive differs from the expected package"
     );
     Ok(())
 }
@@ -178,10 +183,7 @@ pub fn build(key: &str) -> Result<()> {
             dir.join(&name),
             zip_bytes(&[("ct.exe", &binary), ("LICENSE.md", LICENSE)])?,
         )?;
-        fs::write(
-            dir.join(format!("ct.{VERSION}.nupkg")),
-            nupkg(&binary, &name)?,
-        )?;
+        fs::write(dir.join(format!("ct.{VERSION}.nupkg")), nupkg(&binary)?)?;
     } else {
         fs::write(
             dir.join(name),
@@ -196,7 +198,7 @@ pub fn build(key: &str) -> Result<()> {
 }
 /// Make both community submissions from a single, checksummed release asset.
 pub fn windows_packages(dir: &Path, out: &Path) -> Result<()> {
-    let name = archive("x86_64-pc-windows-gnu");
+    let name = archive(WINDOWS);
     let bytes = fs::read(dir.join(&name))?;
     let hash = digest(&bytes);
     let sums = fs::read_to_string(dir.join("SHA256SUMS"))?;
@@ -218,8 +220,9 @@ pub fn windows_packages(dir: &Path, out: &Path) -> Result<()> {
                 .is_some_and(|pe| pe.starts_with(b"PE\0\0\x64\x86")),
         "expected a Windows x64 executable"
     );
-    let pkg = nupkg(&exe, &name)?;
+    let pkg = nupkg(&exe)?;
     check_chocolatey(&pkg, &exe)?;
+    eprintln!("ct.{VERSION}.nupkg SHA-256 {}", digest(&pkg));
     let choco = out.join("chocolatey");
     fs::create_dir_all(&choco)?;
     fs::write(choco.join(format!("ct.{VERSION}.nupkg")), pkg)?;
@@ -542,6 +545,64 @@ pub fn release_build(key: &str) -> Result<()> {
     build(key)
 }
 
+/// Probe a public catalog without installing anything on the caller's machine.
+pub fn catalog(source: &str) -> Result<()> {
+    let args: &[&str] = match source {
+        "chocolatey" => &[
+            "choco",
+            "search",
+            "ct",
+            "--exact",
+            "--version",
+            VERSION,
+            "--limit-output",
+            "--no-color",
+            "--source",
+            "https://community.chocolatey.org/api/v2/",
+        ],
+        "winget" => &[
+            "winget",
+            "show",
+            "--id",
+            "ct-rust.ct",
+            "--exact",
+            "--version",
+            VERSION,
+            "--source",
+            "winget",
+            "--accept-source-agreements",
+            "--disable-interactivity",
+        ],
+        _ => anyhow::bail!("expected chocolatey or winget"),
+    };
+    let result = Command::new(args[0])
+        .args(&args[1..])
+        .output()
+        .with_context(|| format!("starting {}", args[0]))?;
+    let code = result.status.code().context("catalog query interrupted")?;
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    let available = catalog_result(source, code as u32, stdout.trim()).with_context(|| {
+        format!(
+            "{source} query returned {code}: {stdout} {}",
+            String::from_utf8_lossy(&result.stderr)
+        )
+    })?;
+    println!("version={VERSION}");
+    println!("available={available}");
+    Ok(())
+}
+
+fn catalog_result(source: &str, code: u32, response: &str) -> Result<bool> {
+    match (source, code) {
+        ("chocolatey", 0) if response == format!("ct|{VERSION}") => Ok(true),
+        ("chocolatey", 0) if response.is_empty() || response == "0 packages found." => Ok(false),
+        ("winget", 0) => Ok(true),
+        // WinGet NO_APPLICATIONS_FOUND and NO_MANIFEST_FOUND respectively.
+        ("winget", 0x8A15_0014 | 0x8A15_0017) => Ok(false),
+        _ => anyhow::bail!("could not determine catalog availability"),
+    }
+}
+
 pub fn smoke_test(path: &Path) -> Result<()> {
     let work = tempfile::tempdir()?;
     let invoke = |args: &[&str]| -> Result<String> {
@@ -558,10 +619,27 @@ pub fn smoke_test(path: &Path) -> Result<()> {
     };
     ensure!(invoke(&["--version"])?.trim() == format!("ct {VERSION}"));
     ensure!(invoke(&[])?.contains("Usage: ct "));
-    ensure!(invoke(&["fake"])?.contains("Usage: ct fake"));
+    let help = invoke(&["fake"])?;
+    ensure!(help.contains("Usage: ct fake"));
     ensure!(fs::read_dir(work.path())?.next().is_none());
     invoke(&["fake", "--shape", "4,5,6"])?;
-    println!("{}", invoke(&["info", "phantom.nii.gz"])?);
+    let phantom = work.path().join("phantom.nii.gz");
+    let original = fs::read(&phantom)?;
+    ensure!(
+        invoke(&["fake"])? == help,
+        "existing file changed ct fake help"
+    );
+    ensure!(
+        fs::read(&phantom)? == original,
+        "ct fake changed an existing phantom"
+    );
+    let info = invoke(&["info", "phantom.nii.gz", "--json"])?;
+    let volume: serde_json::Value = serde_json::from_str(&info)?;
+    ensure!(
+        volume["shape"] == serde_json::json!([4, 5, 6]) && volume["voxel_count"] == 120,
+        "incorrect synthetic volume dimensions: {info}"
+    );
+    println!("{info}");
     Ok(())
 }
 
@@ -716,10 +794,23 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn catalog_probes_distinguish_pending_versions_from_failed_queries() -> Result<()> {
+        assert!(catalog_result("chocolatey", 0, &format!("ct|{VERSION}"))?);
+        assert!(!catalog_result("chocolatey", 0, "")?);
+        assert!(catalog_result("chocolatey", 0, "ct|99.99.99").is_err());
+        assert!(catalog_result("chocolatey", 1, "").is_err());
+        assert!(catalog_result("chocolatey", 0, "Unable to connect").is_err());
+        assert!(catalog_result("winget", 0, "CT Rust")?);
+        assert!(!catalog_result("winget", 0x8A15_0014, "")?);
+        assert!(!catalog_result("winget", 0x8A15_0017, "")?);
+        assert!(catalog_result("winget", 0x8A15_001A, "").is_err());
+        Ok(())
+    }
+    #[test]
     fn windows_submissions_match_the_verified_x64_release() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let dir = tmp.path();
-        let name = archive("x86_64-pc-windows-gnu");
+        let name = archive(WINDOWS);
         let mut exe = [0u8; 70];
         exe[..2].copy_from_slice(b"MZ");
         exe[60] = 64;
@@ -752,7 +843,7 @@ mod tests {
     }
     #[test]
     fn chocolatey_contains_executable_and_digest() -> Result<()> {
-        let data = nupkg(b"MZtest", "test.zip")?;
+        let data = nupkg(b"MZtest")?;
         check_chocolatey(&data, b"MZtest")?;
         assert!(check_chocolatey(&data, b"MZdifferent").is_err());
         let verification = unzip(&data, "tools/VERIFICATION.txt")?;
@@ -762,6 +853,20 @@ mod tests {
             ("ct.nuspec", b"<package/>"),
         ])?;
         assert!(check_chocolatey(&wrong_metadata, b"MZtest").is_err());
+        Ok(())
+    }
+    #[test]
+    fn chocolatey_uses_windows_zip_metadata_and_rejects_extra_entries() -> Result<()> {
+        use zip::read::HasZipMetadata;
+        let data = nupkg(b"MZtest")?;
+        let mut zip = ZipArchive::new(Cursor::new(&data))?;
+        for i in 0..zip.len() {
+            assert_eq!(zip.by_index(i)?.get_metadata().system, zip::System::Dos);
+        }
+        let mut extra = ZipWriter::new_append(Cursor::new(data))?;
+        extra.start_file("tools/extra.txt", SimpleFileOptions::default())?;
+        let modified = extra.finish()?.into_inner();
+        assert!(check_chocolatey(&modified, b"MZtest").is_err());
         Ok(())
     }
 }

@@ -1,0 +1,51 @@
+name: Windows public catalogs
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [chocolatey, winget]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: stable
+      - name: Look up the exact package version
+        id: lookup
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo xtask catalog ${{ matrix.source }} | Tee-Object -FilePath $env:GITHUB_OUTPUT -Append
+      - name: Report a pending listing
+        if: steps.lookup.outputs.available == 'false'
+        run: |
+          "CT ${{ steps.lookup.outputs.version }} is absent from the public ${{ matrix.source }} catalog. Installation was skipped." >> $env:GITHUB_STEP_SUMMARY
+      - name: Install from the Chocolatey Community Repository
+        if: steps.lookup.outputs.available == 'true' && matrix.source == 'chocolatey'
+        run: choco install ct --yes --version ${{ steps.lookup.outputs.version }} --source https://community.chocolatey.org/api/v2/
+      - name: Install from the WinGet community source
+        if: steps.lookup.outputs.available == 'true' && matrix.source == 'winget'
+        run: winget install --id ct-rust.ct --exact --version ${{ steps.lookup.outputs.version }} --source winget --disable-interactivity --accept-package-agreements --accept-source-agreements
+      - name: Exercise the installed command
+        if: steps.lookup.outputs.available == 'true'
+        run: |
+          $env:Path += ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          "CT_EXE=$((Get-Command ct -ErrorAction Stop).Source)" >> $env:GITHUB_ENV
+          cargo xtask test-installed
+      - name: Uninstall the Chocolatey package
+        if: steps.lookup.outputs.available == 'true' && matrix.source == 'chocolatey'
+        run: choco uninstall ct --yes
+      - name: Uninstall the WinGet package
+        if: steps.lookup.outputs.available == 'true' && matrix.source == 'winget'
+        run: winget uninstall --id ct-rust.ct --exact --source winget --disable-interactivity --accept-source-agreements
+      - name: Check removal and report the tested version
+        if: steps.lookup.outputs.available == 'true'
+        run: |
+          if (Test-Path $env:CT_EXE) { throw "ct still installed" }
+          "CT ${{ steps.lookup.outputs.version }} passed installation, smoke tests and removal from ${{ matrix.source }}." >> $env:GITHUB_STEP_SUMMARY

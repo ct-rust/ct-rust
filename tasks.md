@@ -7,7 +7,16 @@
 - [x] Exercise installation, `ct fake` help, image generation, inspection
   and removal through each package manager on [Windows x64](https://github.com/ct-rust/ct-rust/actions/runs/53298845505/job/165059843948).
 - [x] Submit [WinGet v0.1.1](https://github.com/microsoft/winget-pkgs/pull/525948).
-- [ ] Submit Chocolatey `ct` v0.1.1 to the community repository.
+- [x] Submit [Chocolatey `ct` v0.1.1](https://github.com/ct-rust/ct-rust/actions/runs/53304009256/job/165076659011)
+  to the community repository.
+- [ ] Reproduce the Windows-tested Chocolatey package byte for byte on
+  macOS and Linux. Compare the whole archive with the expected package
+  so extra install scripts and untracked entries fail verification.
+- [ ] Test the installed `ct fake` with an existing phantom, and check the
+  resulting volume dimensions through the CLI's JSON interface.
+- [ ] Probe each public catalog on a clean Windows runner. Report an
+  unavailable version separately from network or installation failures.
+  Install, test and uninstall the exact version when it is available.
 - [ ] Check both public catalogs after moderation and confirm installation
   without local sources.
 
