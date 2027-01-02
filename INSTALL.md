@@ -48,7 +48,8 @@ Check each channel's prerequisites before installing.
 | --- | --- | --- |
 | Cargo | Obtain the registry names and release the seven crates under unused versions | `cargo install ct` |
 | Homebrew | [Public CT tap](https://github.com/ct-rust/homebrew-tap) | `brew install ct-rust/tap/ct` |
-| Chocolatey | Use a feed containing the approved package, or add the local feed below | `choco install ct` |
+| WinGet | Windows x64, after [the submission](https://github.com/microsoft/winget-pkgs/pull/525948) reaches the community catalog | `winget install --id ct-rust.ct --exact` |
+| Chocolatey | Windows x64, after community approval or from the [local feed](#local-windows-package) | `choco install ct` |
 | Scoop | After the bucket is published, run `scoop bucket add ct-rust https://github.com/ct-rust/scoop-bucket` | `scoop install ct` |
 | Debian and Ubuntu | Add a signed source as described below | `sudo apt install ct` |
 
@@ -57,12 +58,22 @@ and x64 Windows. See [packaging](packaging/README.md) to build these files.
 
 ### Local Windows package
 
-In an elevated PowerShell session, use the local directory containing the
-generated `.nupkg` as a Chocolatey feed.
+For Windows x64, download [ct.0.1.1.nupkg](https://github.com/ct-rust/ct-rust/releases/download/ct-v0.1.1/ct.0.1.1.nupkg)
+and [SHA256SUMS](https://github.com/ct-rust/ct-rust/releases/download/ct-v0.1.1/SHA256SUMS)
+to an empty folder. In an elevated PowerShell session in that folder,
+compare the hash with the `ct.0.1.1.nupkg` entry before installing.
 
 ```powershell
-choco source add --name=ct-local --source="$((Resolve-Path target/dist).Path)"
-choco install ct --source=ct-local
+Get-FileHash .\ct.0.1.1.nupkg -Algorithm SHA256
+Select-String -SimpleMatch 'ct.0.1.1.nupkg' .\SHA256SUMS
+```
+
+If the hashes match, use that folder as a one-time Chocolatey source.
+
+```powershell
+choco install ct --version=0.1.1 --source "$PWD"
+ct --version
+ct fake
 ```
 
 ### Debian and Ubuntu

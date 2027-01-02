@@ -32,7 +32,7 @@ Use fresh filenames. Run `ct fake` to see generation options without
 writing files, or `ct help <COMMAND>` for other examples. For scripts,
 `ct series`, `ct segments`, `ct info`,
 `ct locate`, `ct compare` and `ct measure` accept `--json`.
-See [INSTALL.md](INSTALL.md) for Cargo, Homebrew, Chocolatey, Scoop, and APT.
+See [INSTALL.md](INSTALL.md) for Cargo, Homebrew, WinGet, Chocolatey, Scoop, and APT.
 
 ## Isolate a single insert
 

@@ -86,6 +86,38 @@ the released macOS and Linux archives, formula and checksums, regenerates
 the formula, and checks for exact agreement. It then commits only
 `Formula/ct.rb` in a temporary clone and pushes to the default branch.
 
+## Windows community packages
+
+Run [Windows community packages](https://github.com/ct-rust/ct-rust/actions/workflows/windows-packages.yml)
+on `main` with the published tag, for example `ct-v0.1.1`. Leave
+`publish_chocolatey` off to validate both packages without publishing.
+The workflow installs and removes each package on Windows x64. It verifies
+the CLI version, checks that bare `ct` and `ct fake` only show help,
+and generates and inspects a small scan. Download the `windows-community`
+artifact from a successful run for submission.
+
+To reproduce the candidate files locally, put the Windows ZIP and
+`SHA256SUMS` for the workspace version in `target/dist/`, then run
+`cargo xtask windows-packages`. The task checks the ZIP digest and the
+executable's x64 PE header before writing to `target/windows/`. It leaves
+the original download intact.
+
+- For [WinGet](https://learn.microsoft.com/en-us/windows/package-manager/package/repository),
+  submit only the three YAML files under
+  `winget/manifests/c/ct-rust/ct/VERSION/` to the corresponding
+  `manifests/c/ct-rust/ct/VERSION/` directory in `microsoft/winget-pkgs`.
+  The installer references the published ZIP and its SHA-256.
+- For [Chocolatey](https://docs.chocolatey.org/en-us/create/commands/push/),
+  enable `publish_chocolatey` for a publishing run with the Actions secret
+  `CHOCOLATEY_API_KEY` configured. Only the final upload step uses the key.
+  The job submits the tested `chocolatey/ct.VERSION.nupkg` to
+  `https://push.chocolatey.org/` after both installation tests pass.
+
+The v0.1.1 community package updates the project links and verification
+instructions. The [GitHub release](https://github.com/ct-rust/ct-rust/releases/tag/ct-v0.1.1)
+keeps its original `.nupkg` and checksums. Both packages contain the same
+`ct.exe`. Confirm each catalog lists the release before announcing availability.
+
 ## Distribution after a release
 
 The **Verify Debian packages from published binaries** workflow takes a
@@ -97,7 +129,6 @@ artifacts. CT v0.1.0 distributes those checksums as `SHA256SUMS.deb`.
 
 - Scoop maintainers copy `ct.json` to `bucket/ct.json` in
   `ct-rust/scoop-bucket`.
-- Submit the tested `.nupkg` to a configured Chocolatey feed.
 - Place the two released Debian packages in `target/dist`. With the signing
   key in GnuPG, run `GPG_KEY_ID=FINGERPRINT cargo xtask apt-repo`.
   This prepares a signed flat repository under `target/apt/` and exports

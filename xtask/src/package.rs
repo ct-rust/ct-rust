@@ -141,6 +141,27 @@ fn nupkg(binary: &[u8], archive: &str) -> Result<Vec<u8>> {
         ("tools/VERIFICATION.txt", verification.as_bytes()),
     ])
 }
+
+fn check_chocolatey(pkg: &[u8], exe: &[u8]) -> Result<()> {
+    ensure!(
+        unzip(pkg, "tools/ct.exe")? == exe,
+        "Chocolatey executable differs from the Windows ZIP"
+    );
+    ensure!(
+        String::from_utf8(unzip(pkg, "tools/VERIFICATION.txt")?)?.contains(&digest(exe)),
+        "Chocolatey verification instructions have the wrong digest"
+    );
+    // The immutable ct-v0.1.1 asset predates the community metadata. Accept
+    // those exact bytes only, and require the current template for any rebuild.
+    const RELEASE_011: &str = "8024615aac91921e0946c593df6ed7e041079d3d0cdb20cfdfb3c16810cf34f3";
+    ensure!(
+        unzip(pkg, "ct.nuspec")? == template("chocolatey/ct.nuspec.in")?.as_bytes()
+            || (VERSION == "0.1.1" && digest(pkg) == RELEASE_011),
+        "unexpected Chocolatey package metadata"
+    );
+    Ok(())
+}
+
 pub fn build(key: &str) -> Result<()> {
     let dir = Path::new(DIST);
     fs::create_dir_all(dir)?;
@@ -198,7 +219,7 @@ pub fn windows_packages(dir: &Path, out: &Path) -> Result<()> {
         "expected a Windows x64 executable"
     );
     let pkg = nupkg(&exe, &name)?;
-    ensure!(unzip(&pkg, "tools/ct.exe")? == exe);
+    check_chocolatey(&pkg, &exe)?;
     let choco = out.join("chocolatey");
     fs::create_dir_all(&choco)?;
     fs::write(choco.join(format!("ct.{VERSION}.nupkg")), pkg)?;
@@ -476,11 +497,7 @@ pub fn verify() -> Result<()> {
             let exe = unzip(&bytes, "ct.exe")?;
             ensure!(exe.starts_with(b"MZ"));
             let pkg = fs::read(dir.join(format!("ct.{VERSION}.nupkg")))?;
-            ensure!(unzip(&pkg, "tools/ct.exe")? == exe);
-            ensure!(unzip(&pkg, "ct.nuspec")? == template("chocolatey/ct.nuspec.in")?.as_bytes());
-            ensure!(
-                String::from_utf8(unzip(&pkg, "tools/VERIFICATION.txt")?)?.contains(&digest(&exe))
-            );
+            check_chocolatey(&pkg, &exe)?;
         } else {
             ensure!(rb.contains(&format!("url \"{url}\"\n      sha256 \"{hash}\"")));
             let exe = untar(&bytes, "ct", 0o755)?;
@@ -736,11 +753,15 @@ mod tests {
     #[test]
     fn chocolatey_contains_executable_and_digest() -> Result<()> {
         let data = nupkg(b"MZtest", "test.zip")?;
-        assert_eq!(unzip(&data, "tools/ct.exe")?, b"MZtest");
-        assert!(
-            String::from_utf8(unzip(&data, "tools/VERIFICATION.txt")?)?
-                .contains(&digest(b"MZtest"))
-        );
+        check_chocolatey(&data, b"MZtest")?;
+        assert!(check_chocolatey(&data, b"MZdifferent").is_err());
+        let verification = unzip(&data, "tools/VERIFICATION.txt")?;
+        let wrong_metadata = zip_bytes(&[
+            ("tools/ct.exe", b"MZtest"),
+            ("tools/VERIFICATION.txt", &verification),
+            ("ct.nuspec", b"<package/>"),
+        ])?;
+        assert!(check_chocolatey(&wrong_metadata, b"MZtest").is_err());
         Ok(())
     }
 }

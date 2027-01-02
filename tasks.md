@@ -2,12 +2,14 @@
 
 ## Windows distribution
 
-- [ ] Build Chocolatey `ct` and WinGet `ct-rust.ct` from the same verified
+- [x] Build Chocolatey `ct` and WinGet `ct-rust.ct` from the same verified
   Windows x64 release ZIP. Keep the tagged assets unchanged.
-- [ ] Exercise installation, `ct fake` help, image generation, inspection
-  and removal through each package manager on Windows.
-- [ ] Submit v0.1.1 to both community repositories and track moderation
-  separately from the local installation checks.
+- [x] Exercise installation, `ct fake` help, image generation, inspection
+  and removal through each package manager on [Windows x64](https://github.com/ct-rust/ct-rust/actions/runs/53298845505/job/165059843948).
+- [x] Submit [WinGet v0.1.1](https://github.com/microsoft/winget-pkgs/pull/525948).
+- [ ] Submit Chocolatey `ct` v0.1.1 to the community repository.
+- [ ] Check both public catalogs after moderation and confirm installation
+  without local sources.
 
 ## Pure Rust migration
 
