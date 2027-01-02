@@ -55,7 +55,7 @@ struct Args {
 #[derive(Subcommand)]
 enum Command {
     /// Generate a synthetic CT phantom without patient data
-    #[command(after_help = example("fake --seed 42 --shape 64,64,32 -o sample.nii.gz\n\nFor a synthetic DICOM study with a DICOMDIR index, use --dicom study\nin place of -o. Each run assigns fresh DICOM UIDs."))]
+    #[command(after_help = example("fake --seed 42 --shape 64,64,32 -o sample.nii.gz\n\nWith no options, fake prints this help. Use -o to choose a new file.\nFor a synthetic DICOM study with a DICOMDIR index, use --dicom study\nin place of -o. Each run assigns fresh DICOM UIDs."))]
     Fake {
         /// New .nii or .nii.gz file
         #[arg(short, long, default_value = "phantom.nii.gz")]
@@ -415,9 +415,24 @@ fn execute(command: Command) -> Result<()> {
             seed,
         } => {
             if let Some(dir) = dicom {
-                ct_dicom::write_phantom(dir, shape.0, seed)?;
-                Ok(())
+                match ct_dicom::write_phantom(dir, shape.0, seed) {
+                    Err(ct_dicom::Error::Exists) => {
+                        Err("output already exists, choose a new directory with --dicom".into())
+                    }
+                    result => Ok(result?),
+                }
             } else {
+                // Avoid building the volume for an occupied path. The writer
+                // also enforces no-clobber if the path appears during generation.
+                if output.try_exists()? {
+                    if output == Path::new("phantom.nii.gz") {
+                        return Err(
+                            "phantom.nii.gz already exists, choose a new filename with --output"
+                                .into(),
+                        );
+                    }
+                    return Err("output already exists, choose a new filename with --output".into());
+                }
                 write(output, &ct_fake::phantom(shape.0, seed)?)
             }
         }
@@ -787,10 +802,10 @@ fn execute(command: Command) -> Result<()> {
     }
 }
 
-/// With no arguments, show the same help as `--help` and exit successfully.
+/// Bare invocations of the CLI or `fake` print long help and exit successfully.
 pub fn run() -> ExitCode {
     let mut args: Vec<_> = std::env::args_os().collect();
-    if args.len() == 1 {
+    if args.len() == 1 || (args.len() == 2 && args[1] == "fake") {
         args.push("--help".into());
     }
     let command = Args::parse_from(args).command;

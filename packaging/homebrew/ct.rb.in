@@ -11,6 +11,8 @@ $sources
   end
 
   test do
+    assert_equal shell_output("#{bin}/ct fake --help"), shell_output("#{bin}/ct fake")
+    refute_path_exists testpath/"phantom.nii.gz"
     system "#{bin}/ct", "fake", "--shape", "4,5,6", "-o", "test.nii"
     assert_match "4 × 5 × 6", shell_output("#{bin}/ct info test.nii")
   end

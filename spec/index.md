@@ -239,7 +239,9 @@ Rust library and CLI build.
   volume. One voxel yields unavailable sample deviation. With `--json`,
   unavailable values become null. Keys are `count`, `min`, `max`, `mean`,
   `sample_stddev` and `volume_mm3`.
-- `fake` builds a synthetic cylinder with eight tapered inserts, a line
+- Bare `ct fake` and `ct-cli fake` print the same long help as `fake --help`
+  on standard output, return success and leave the filesystem untouched.
+  With generation options, `fake` builds a synthetic cylinder with eight tapered inserts, a line
   pattern, and seeded integer noise from −8 to +8 simulated HU. The default shape is 128 × 128 × 64 with
   1 mm spacing, seed zero and output `phantom.nii.gz`. No external data
   or random device is needed to generate the values.

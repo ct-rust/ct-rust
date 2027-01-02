@@ -13,11 +13,11 @@ keywords = ["ct", "nifti", "tomography"]
 workspace = true
 
 [dependencies]
-ct-core = { version = "0.1.0", path = "../ct-core" }
-ct-dicom = { version = "0.1.0", path = "../ct-dicom", features = ["fake"] }
-ct-fake = { version = "0.1.0", path = "../ct-fake" }
-ct-nifti = { version = "0.1.0", path = "../ct-nifti" }
-ct-process = { version = "0.1.0", path = "../ct-process" }
+ct-core = { version = "0.1.1", path = "../ct-core" }
+ct-dicom = { version = "0.1.1", path = "../ct-dicom", features = ["fake"] }
+ct-fake = { version = "0.1.1", path = "../ct-fake" }
+ct-nifti = { version = "0.1.1", path = "../ct-nifti" }
+ct-process = { version = "0.1.1", path = "../ct-process" }
 clap = { version = "4.6", features = ["derive", "string"] }
 png = "0.18"
 tempfile = "3"

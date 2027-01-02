@@ -94,6 +94,10 @@ large the selected region was or what intensities it contained.
 
 ## Follow-up implementation
 
+- [x] Make bare `ct fake` and `ct-cli fake` show long help and exit 0
+  without touching `phantom.nii.gz`. Keep generation with explicit options,
+  preserve existing files and explain how to choose a new output.
+
 - [x] Support several binary segments in one DICOM SEG. Preserve overlap
   and use [Segment Numbers](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.8.20.2.4.html)
   and [per-frame references](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.8.20.3.html)

@@ -7,6 +7,10 @@ synthetic scan. Both print help and exit successfully. Use `ct help window`
 or `ct window --help` for detailed usage. From the workspace, run
 `cargo run -p ct-cli -- help window`.
 
+`ct fake` and `ct-cli fake` show help and exit successfully without writing
+files. Use `ct fake -o sample.nii.gz` to generate a volume. With `--seed` or
+`--shape` alone the output defaults to `phantom.nii.gz`.
+
 ```sh
 ct fake --seed 42 -o data.nii.gz
 ct info data.nii.gz

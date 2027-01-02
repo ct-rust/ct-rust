@@ -37,6 +37,9 @@ If Homebrew reported that it cloned an empty repository, run
 To update an installed copy, run `brew update` followed by
 `brew upgrade ct-rust/tap/ct`.
 
+Starting with v0.1.1, `ct fake` prints help and leaves any existing
+`phantom.nii.gz` untouched. Use `ct fake -o sample.nii.gz` to write a new file.
+
 ## Package channels
 
 Check each channel's prerequisites before installing.
@@ -64,9 +67,9 @@ choco install ct --source=ct-local
 
 ### Debian and Ubuntu
 
-For a single downloaded package, verify its checksum (for v0.1.0, use
-[SHA256SUMS.deb](https://github.com/ct-rust/ct-rust/releases/download/ct-v0.1.0/SHA256SUMS.deb)) and use
-`sudo apt install ./ct_0.1.0_amd64.deb` or the arm64 equivalent.
+For a single downloaded package, verify its checksum against the release's
+`SHA256SUMS` (v0.1.0 used a separate `SHA256SUMS.deb`) and use
+`sudo apt install ./ct_0.1.1_amd64.deb` or the arm64 equivalent.
 
 For updates through APT, first obtain the repository URL and signing key
 fingerprint from the maintainer through a trusted channel. Set `CT_APT_URL`

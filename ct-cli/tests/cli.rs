@@ -30,6 +30,49 @@ fn bare_command_prints_help_and_succeeds() {
 }
 
 #[test]
+fn bare_fake_shows_help_without_creating_or_replacing_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let phantom = dir.path().join("phantom.nii.gz");
+    let fake = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_ct-cli"))
+            .current_dir(dir.path())
+            .arg("fake")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let help = fake(&["--help"]);
+    assert!(String::from_utf8_lossy(&help.stdout).contains("Usage: ct-cli fake"));
+    for existing in [false, true] {
+        if existing {
+            std::fs::write(&phantom, b"keep me").unwrap();
+        }
+        let bare = fake(&[]);
+        assert_eq!(bare.status.code(), Some(0));
+        assert!(bare.stderr.is_empty());
+        assert_eq!(bare.stdout, help.stdout);
+        assert_eq!(
+            dir.path().read_dir().unwrap().count(),
+            usize::from(existing)
+        );
+    }
+    let conflict = fake(&["--seed", "42"]);
+    assert_eq!(conflict.status.code(), Some(1));
+    let message = String::from_utf8_lossy(&conflict.stderr);
+    assert!(message.contains("phantom.nii.gz") && message.contains("--output"));
+    assert_eq!(std::fs::read(&phantom).unwrap(), b"keep me");
+    assert!(
+        fake(&["--shape", "4,5,6", "-o", "sample.nii.gz"])
+            .status
+            .success()
+    );
+    assert!(dir.path().join("sample.nii.gz").is_file());
+    let conflict = fake(&["-o", "sample.nii.gz"]);
+    assert_eq!(conflict.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&conflict.stderr).contains("--output"));
+}
+
+#[test]
 fn subcommands_show_examples_for_the_invoked_binary() {
     for cmd in [
         "fake",
@@ -435,6 +478,9 @@ fn phantom_dicom_rejects_conflicting_outputs_existing_paths_and_excess_records()
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(code), "{out:?}");
+        if args.is_empty() {
+            assert!(String::from_utf8_lossy(&out.stderr).contains("--dicom"));
+        }
     };
     fail(&["-o", "both.nii"], 2);
     fail(&["--shape", "1,1,32765"], 1);

@@ -567,7 +567,7 @@ dependencies = [
 
 [[package]]
 name = "ct"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ct-cli",
  "ct-core",
@@ -579,7 +579,7 @@ dependencies = [
 
 [[package]]
 name = "ct-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "ct-core",
@@ -596,11 +596,11 @@ dependencies = [
 
 [[package]]
 name = "ct-core"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "ct-dicom"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ct-core",
  "ct-fake",
@@ -612,14 +612,14 @@ dependencies = [
 
 [[package]]
 name = "ct-fake"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ct-core",
 ]
 
 [[package]]
 name = "ct-nifti"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ct-core",
  "flate2",
@@ -630,7 +630,7 @@ dependencies = [
 
 [[package]]
 name = "ct-process"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ct-core",
 ]
@@ -2578,7 +2578,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "ar",

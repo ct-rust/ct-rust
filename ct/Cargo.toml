@@ -27,9 +27,9 @@ fake = ["dep:ct-fake", "ct-dicom?/fake"]
 cli = ["dep:ct-cli"]
 
 [dependencies]
-ct-core = { version = "0.1.0", path = "../ct-core" }
-ct-fake = { version = "0.1.0", path = "../ct-fake", optional = true }
-ct-nifti = { version = "0.1.0", path = "../ct-nifti", optional = true }
-ct-process = { version = "0.1.0", path = "../ct-process", optional = true }
-ct-cli = { version = "0.1.0", path = "../ct-cli", optional = true }
-ct-dicom = { version = "0.1.0", path = "../ct-dicom", optional = true }
+ct-core = { version = "0.1.1", path = "../ct-core" }
+ct-fake = { version = "0.1.1", path = "../ct-fake", optional = true }
+ct-nifti = { version = "0.1.1", path = "../ct-nifti", optional = true }
+ct-process = { version = "0.1.1", path = "../ct-process", optional = true }
+ct-cli = { version = "0.1.1", path = "../ct-cli", optional = true }
+ct-dicom = { version = "0.1.1", path = "../ct-dicom", optional = true }

@@ -28,7 +28,8 @@ ct measure scan.nii.gz mask.nii.gz --json
 ct window scan.nii.gz overlay.png --mask mask.nii.gz
 ```
 
-Use fresh filenames. Run `ct help <COMMAND>` for examples. For scripts,
+Use fresh filenames. Run `ct fake` to see generation options without
+writing files, or `ct help <COMMAND>` for other examples. For scripts,
 `ct series`, `ct segments`, `ct info`,
 `ct locate`, `ct compare` and `ct measure` accept `--json`.
 See [INSTALL.md](INSTALL.md) for Cargo, Homebrew, Chocolatey, Scoop, and APT.
