@@ -123,6 +123,24 @@ keeps its original `.nupkg` and checksums. Both packages contain the same
 `ct.exe`. The SHA-256 of the [Chocolatey submission](https://github.com/ct-rust/ct-rust/actions/runs/53304009256/job/165076659011)
 is `f3a0619d10f3f892c8b3664bd88c0cf50ed61cca591f212aa200917ce9474a6b`.
 
+### Review a Chocolatey scan
+
+Run `cargo xtask review-chocolatey 0.1.1` or dispatch
+[Review published Chocolatey files](https://github.com/ct-rust/ct-rust/actions/workflows/chocolatey-review.yml).
+The task reads the public page and feed, checks the submitted archive's
+SHA-256 and compares the embedded executable with the released Windows ZIP.
+It never runs the downloaded executable. A matching hash establishes file
+identity. It cannot establish whether the executable is safe.
+
+The [v0.1.1 feed check](https://github.com/ct-rust/ct-rust/actions/runs/53310382411/job/165095981234)
+reproduced the archive hash above. Both the package and ZIP contain
+`ct.exe` with SHA-256 `c0406963493fc10566f229cbb846934bcf131f76ba4a804ad1003e48c0e59658`.
+Check the [package report](https://www.virustotal.com/gui/file/f3a0619d10f3f892c8b3664bd88c0cf50ed61cca591f212aa200917ce9474a6b/detection)
+and [executable report](https://www.virustotal.com/gui/file/c0406963493fc10566f229cbb846934bcf131f76ba4a804ad1003e48c0e59658/detection)
+separately. Record each detecting vendor, label, scan date and affected hash.
+Follow [Chocolatey moderation guidance](https://docs.chocolatey.org/en-us/community-repository/moderation/).
+If review supports a false positive, [request review by the detecting vendor](https://docs.virustotal.com/docs/false-positive).
+
 ### Verify the public listings
 
 Run [Windows public catalogs](https://github.com/ct-rust/ct-rust/actions/workflows/windows-catalogs.yml)

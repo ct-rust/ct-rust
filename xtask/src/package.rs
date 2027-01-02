@@ -276,21 +276,35 @@ pub fn review_chocolatey(version: &str) -> Result<()> {
         Ok(html) => {
             // Only print short, printable excerpts from the public scan panel.
             let html = String::from_utf8_lossy(&html);
-            for line in html
-                .lines()
-                .filter(|line| {
-                    let lower = line.to_ascii_lowercase();
-                    ["virustotal", "virus scan", "positives", "ct.exe", "flagged"]
-                        .iter()
-                        .any(|key| lower.contains(key))
-                })
-                .take(35)
-            {
+            let mut context: usize = 0;
+            let panel = html.lines().filter(|line| {
+                let lower = line.to_ascii_lowercase();
+                if lower.contains("scan testing resulted")
+                    || lower.contains("automated virus scanning")
+                {
+                    context = 9;
+                }
+                context = context.saturating_sub(1);
+                context > 0
+                    || [
+                        "virustotal",
+                        "virus scan",
+                        "positives",
+                        "ct.exe",
+                        "flagged",
+                        "awaiting moderation",
+                        "waiting for maintainer",
+                        "action required",
+                    ]
+                    .iter()
+                    .any(|key| lower.contains(key))
+            });
+            for line in panel.take(50) {
                 let excerpt: String = line
                     .trim()
                     .chars()
                     .filter(|c| c.is_ascii_graphic() || *c == ' ')
-                    .take(320)
+                    .take(480)
                     .collect();
                 println!("Package page | {excerpt}");
             }
