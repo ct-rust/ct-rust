@@ -1,0 +1,90 @@
+name: Windows community packages
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published CT tag matching the workspace version
+        required: true
+        type: string
+      publish_chocolatey:
+        description: Submit the tested package to the Chocolatey Community Repository
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: stable
+      - name: Generate both packages from the published x64 ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CT_RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          gh release download "$env:CT_RELEASE_TAG" -D target/dist -p SHA256SUMS -p '*-pc-windows-gnu.zip'
+          $dir = cargo xtask windows-packages
+          "MANIFEST=$dir" >> $env:GITHUB_ENV
+      - name: Check the public Chocolatey feed and install the local package
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          choco search ct --exact --source https://community.chocolatey.org/api/v2/
+          choco install ct --yes --source "$PWD\target\windows\chocolatey"
+          cargo xtask test-installed
+          choco uninstall ct --yes
+          if (Get-Command ct -ErrorAction SilentlyContinue) { throw "Chocolatey shim still installed" }
+      - name: Install the WinGet client with support for the 1.28 schema
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          gh release download v1.30.320 --repo microsoft/winget-cli --dir client --pattern '*.msixbundle' --pattern DesktopAppInstaller_Dependencies.zip
+          if ($LASTEXITCODE -ne 0) { throw "WinGet download failed" }
+          Expand-Archive client/DesktopAppInstaller_Dependencies.zip client/dependencies
+          Add-AppxPackage -Path (Get-Item client/*.msixbundle).FullName -DependencyPath (Get-ChildItem client/dependencies/x64/*.appx).FullName -ForceApplicationShutdown
+          winget --version
+      - name: Validate and install the WinGet manifest
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          winget validate --manifest "$env:MANIFEST" --disable-interactivity
+          winget settings --enable LocalManifestFiles
+          winget install --manifest "$env:MANIFEST" --disable-interactivity --accept-package-agreements --accept-source-agreements
+      - name: Test the WinGet command and uninstall it
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:Path += ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          $exe = (Get-Command ct).Source
+          cargo xtask test-installed
+          winget uninstall --manifest "$env:MANIFEST" --disable-interactivity --accept-source-agreements
+          if (Test-Path $exe) { throw "WinGet executable still installed" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-community
+          path: target/windows/
+          if-no-files-found: error
+  publish:
+    if: inputs.publish_chocolatey && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-community
+      - name: Submit to Chocolatey
+        env:
+          CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$env:CHOCOLATEY_API_KEY) { throw "Configure CHOCOLATEY_API_KEY before publishing" }
+          $pkg = Get-Item chocolatey/*.nupkg
+          choco push $pkg.FullName --source https://push.chocolatey.org/ --api-key "$env:CHOCOLATEY_API_KEY"

@@ -5,11 +5,21 @@
     <version>$version</version>
     <title>CT Rust</title>
     <authors>CT Rust contributors</authors>
-    <projectUrl>https://ct-rust.github.io/</projectUrl>
+    <owners>ct-rust</owners>
+    <projectUrl>https://github.com/ct-rust/ct-rust</projectUrl>
+    <projectSourceUrl>https://github.com/ct-rust/ct-rust</projectSourceUrl>
+    <packageSourceUrl>https://github.com/ct-rust/ct-rust/tree/main/packaging/chocolatey</packageSourceUrl>
+    <docsUrl>https://github.com/ct-rust/ct-rust/blob/ct-v$version/README.md</docsUrl>
+    <bugTrackerUrl>https://github.com/ct-rust/ct-rust/issues</bugTrackerUrl>
+    <releaseNotes>https://github.com/ct-rust/ct-rust/releases/tag/ct-v$version</releaseNotes>
     <licenseUrl>https://github.com/ct-rust/ct-rust/blob/ct-v$version/LICENSE.md</licenseUrl>
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
-    <tags>ct nifti imaging cli</tags>
-    <summary>Read and write NIfTI volumes from the command line.</summary>
-    <description>Generate synthetic CT data, inspect voxel statistics, normalize intensities and threshold 3D volumes. Includes the Windows x64 executable.</description>
+    <tags>ct dicom nifti imaging cli</tags>
+    <summary>Read, write and process computed tomography images from the command line.</summary>
+    <description>CT Rust generates synthetic CT data, imports DICOM series and processes NIfTI volumes locally. Inspect voxel statistics, window slices, normalize intensities and threshold 3D volumes.
+
+Run `ct fake` to see the options, `ct fake -o sample.nii.gz` to generate a synthetic scan and `ct info sample.nii.gz` to inspect it.
+
+This package includes the Windows x64 executable. These tools have no clinical validation.</description>
   </metadata>
 </package>

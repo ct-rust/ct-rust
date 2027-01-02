@@ -60,6 +60,10 @@ fn main() -> Result<()> {
         ["test-apt", "--sign-only"] => apt::test(false),
         ["package", "manifests"] => package::manifests(),
         ["package", "debs"] => package::debs_from_release(),
+        ["windows-packages"] => {
+            package::windows_packages(Path::new(package::DIST), Path::new("target/windows"))
+        }
+        ["test-installed"] => package::smoke_test(Path::new("ct")),
         ["homebrew-local"] => package::homebrew_local(),
         ["publish-tap"] => package::publish_tap(),
         ["package", key] => package::build(key),
@@ -67,7 +71,7 @@ fn main() -> Result<()> {
         ["release-build", key] => package::release_build(key),
         ["publish-release"] => package::publish(),
         _ => bail!(
-            "usage: cargo xtask ci | site | export-pages | github-pages | homebrew-local | publish-tap | package KEY | package manifests | test-packages | apt-repo | test-apt [--sign-only]"
+            "usage: cargo xtask ci | site | export-pages | github-pages | homebrew-local | publish-tap | package KEY | package manifests | test-packages | windows-packages | test-installed | apt-repo | test-apt [--sign-only]"
         ),
     }
 }

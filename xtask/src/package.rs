@@ -110,18 +110,21 @@ fn zip_bytes(files: &[(&str, &[u8])]) -> Result<Vec<u8>> {
 }
 fn nupkg(binary: &[u8], archive: &str) -> Result<Vec<u8>> {
     let verification = format!(
-        "Extract ct.exe from {}/{archive}\nCompare its SHA-256 with {}\n",
+        "1. Download the official Windows x64 archive from {}/{archive}\n\
+         2. Extract ct.exe and run Get-FileHash .\\ct.exe -Algorithm SHA256 in PowerShell.\n\
+         3. Run the same command on tools\\ct.exe in this package.\n\
+         Both SHA-256 hashes should be {}\n",
         base(),
         digest(binary)
     );
     zip_bytes(&[
         (
             "_rels/.rels",
-            include_bytes!("../../packaging/chocolatey/relationships.xml"),
+            template("chocolatey/relationships.xml")?.as_bytes(),
         ),
         (
             "[Content_Types].xml",
-            include_bytes!("../../packaging/chocolatey/content-types.xml"),
+            template("chocolatey/content-types.xml")?.as_bytes(),
         ),
         (
             "package/services/metadata/core-properties/nuget.psmdcp",
@@ -129,7 +132,12 @@ fn nupkg(binary: &[u8], archive: &str) -> Result<Vec<u8>> {
         ),
         ("ct.nuspec", template("chocolatey/ct.nuspec.in")?.as_bytes()),
         ("tools/ct.exe", binary),
-        ("tools/LICENSE.txt", LICENSE),
+        (
+            "tools/LICENSE.txt",
+            std::str::from_utf8(LICENSE)?
+                .replace("\r\n", "\n")
+                .as_bytes(),
+        ),
         ("tools/VERIFICATION.txt", verification.as_bytes()),
     ])
 }
@@ -165,6 +173,54 @@ pub fn build(key: &str) -> Result<()> {
     }
     Ok(())
 }
+/// Make both community submissions from a single, checksummed release asset.
+pub fn windows_packages(dir: &Path, out: &Path) -> Result<()> {
+    let name = archive("x86_64-pc-windows-gnu");
+    let bytes = fs::read(dir.join(&name))?;
+    let hash = digest(&bytes);
+    let sums = fs::read_to_string(dir.join("SHA256SUMS"))?;
+    let expected = format!("{hash}  {name}");
+    ensure!(
+        sums.lines().any(|line| line == expected),
+        "checksum mismatch for {name}"
+    );
+    let exe = unzip(&bytes, "ct.exe")?;
+    let offset = u32::from_le_bytes(
+        exe.get(60..64)
+            .context("truncated DOS header")?
+            .try_into()?,
+    ) as usize;
+    ensure!(
+        exe.starts_with(b"MZ")
+            && exe
+                .get(offset..)
+                .is_some_and(|pe| pe.starts_with(b"PE\0\0\x64\x86")),
+        "expected a Windows x64 executable"
+    );
+    let pkg = nupkg(&exe, &name)?;
+    ensure!(unzip(&pkg, "tools/ct.exe")? == exe);
+    let choco = out.join("chocolatey");
+    fs::create_dir_all(&choco)?;
+    fs::write(choco.join(format!("ct.{VERSION}.nupkg")), pkg)?;
+
+    let manifests = out.join("winget/manifests/c/ct-rust/ct").join(VERSION);
+    fs::create_dir_all(&manifests)?;
+    for suffix in ["", ".installer", ".locale.en-US"] {
+        let file = format!("ct-rust.ct{suffix}.yaml");
+        let text = template(&format!("winget/{file}.in"))?
+            .replace("$base", &base())
+            .replace("$windows", &name)
+            .replace("$hash", &hash.to_ascii_uppercase());
+        ensure!(
+            !text.replace("$schema=", "").contains('$'),
+            "unresolved placeholder in {file}"
+        );
+        fs::write(manifests.join(file), text)?;
+    }
+    println!("{}", manifests.display());
+    Ok(())
+}
+
 /// Repackage published Linux binaries without recompiling or changing them.
 pub fn debs_from_release() -> Result<()> {
     let dir = Path::new(DIST);
@@ -464,19 +520,32 @@ pub fn release_build(key: &str) -> Result<()> {
             "expected arm64 Mach-O"
         );
     } else {
-        let work = tempfile::tempdir()?;
-        for args in [
-            &["fake", "--shape", "4,5,6"][..],
-            &["info", "phantom.nii.gz"],
-        ] {
-            crate::run(
-                std::process::Command::new(&path)
-                    .current_dir(work.path())
-                    .args(args),
-            )?;
-        }
+        smoke_test(&path)?;
     }
     build(key)
+}
+
+pub fn smoke_test(path: &Path) -> Result<()> {
+    let work = tempfile::tempdir()?;
+    let invoke = |args: &[&str]| -> Result<String> {
+        let output = Command::new(path)
+            .current_dir(work.path())
+            .args(args)
+            .output()?;
+        ensure!(
+            output.status.success(),
+            "{path:?} {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(String::from_utf8(output.stdout)?)
+    };
+    ensure!(invoke(&["--version"])?.trim() == format!("ct {VERSION}"));
+    ensure!(invoke(&[])?.contains("Usage: ct "));
+    ensure!(invoke(&["fake"])?.contains("Usage: ct fake"));
+    ensure!(fs::read_dir(work.path())?.next().is_none());
+    invoke(&["fake", "--shape", "4,5,6"])?;
+    println!("{}", invoke(&["info", "phantom.nii.gz"])?);
+    Ok(())
 }
 
 pub fn publish() -> Result<()> {
@@ -627,6 +696,41 @@ mod tests {
         assert_eq!(check_deb(&data, "arm64")?, b"sample");
         assert!(check_deb(&data, "amd64").is_err());
         assert!(check_deb(&data[..128], "arm64").is_err());
+        Ok(())
+    }
+    #[test]
+    fn windows_submissions_match_the_verified_x64_release() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path();
+        let name = archive("x86_64-pc-windows-gnu");
+        let mut exe = [0u8; 70];
+        exe[..2].copy_from_slice(b"MZ");
+        exe[60] = 64;
+        exe[64..].copy_from_slice(b"PE\0\0\x64\x86");
+        let zip = zip_bytes(&[("ct.exe", &exe)])?;
+        let hash = digest(&zip);
+        fs::write(dir.join(&name), &zip)?;
+        fs::write(dir.join("SHA256SUMS"), format!("{hash}  {name}\n"))?;
+        let out = dir.join("out");
+        windows_packages(dir, &out)?;
+        let pkg = fs::read(out.join(format!("chocolatey/ct.{VERSION}.nupkg")))?;
+        assert_eq!(unzip(&pkg, "tools/ct.exe")?, exe);
+        let manifests = out.join("winget/manifests/c/ct-rust/ct").join(VERSION);
+        assert_eq!(fs::read_dir(&manifests)?.count(), 3);
+        let installer = fs::read_to_string(manifests.join("ct-rust.ct.installer.yaml"))?;
+        assert!(installer.contains(&format!("InstallerSha256: {}", hash.to_ascii_uppercase())));
+        assert!(installer.contains(&format!("InstallerUrl: {}/{name}", base())));
+        assert!(installer.contains("PortableCommandAlias: ct\n"));
+        fs::write(dir.join("SHA256SUMS"), "")?;
+        assert!(windows_packages(dir, &out).is_err());
+        exe[68..].copy_from_slice(&[0x64, 0xaa]);
+        let arm = zip_bytes(&[("ct.exe", &exe)])?;
+        fs::write(dir.join(&name), &arm)?;
+        fs::write(
+            dir.join("SHA256SUMS"),
+            format!("{}  {name}\n", digest(&arm)),
+        )?;
+        assert!(windows_packages(dir, &out).is_err());
         Ok(())
     }
     #[test]

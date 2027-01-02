@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
+
+PackageIdentifier: ct-rust.ct
+PackageVersion: $version
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+- RelativeFilePath: ct.exe
+  PortableCommandAlias: ct
+Commands:
+- ct
+Installers:
+- Architecture: x64
+  InstallerUrl: $base/$windows
+  InstallerSha256: $hash
+ManifestType: installer
+ManifestVersion: 1.28.0

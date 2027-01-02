@@ -1,5 +1,14 @@
 # CT Rust feature assessment
 
+## Windows distribution
+
+- [ ] Build Chocolatey `ct` and WinGet `ct-rust.ct` from the same verified
+  Windows x64 release ZIP. Keep the tagged assets unchanged.
+- [ ] Exercise installation, `ct fake` help, image generation, inspection
+  and removal through each package manager on Windows.
+- [ ] Submit v0.1.1 to both community repositories and track moderation
+  separately from the local installation checks.
+
 ## Pure Rust migration
 
 The [pure Rust requirement](spec/index.md#pure-rust-requirement) applies
