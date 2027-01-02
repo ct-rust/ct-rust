@@ -245,6 +245,97 @@ pub fn windows_packages(dir: &Path, out: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Inspect public moderation evidence without installing the package.
+pub fn review_chocolatey(version: &str) -> Result<()> {
+    ensure!(version == VERSION || version == "0.1.1", "unknown release");
+    let download = |url: &str| -> Result<Vec<u8>> {
+        let response = Command::new("curl")
+            .args([
+                "--proto",
+                "=https",
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--location",
+                "--max-time",
+                "45",
+                "--max-filesize",
+                "33554432",
+                url,
+            ])
+            .output()?;
+        ensure!(
+            response.status.success(),
+            "download failed for {url}: {}",
+            String::from_utf8_lossy(&response.stderr)
+        );
+        Ok(response.stdout)
+    };
+    let page = format!("https://community.chocolatey.org/packages/ct/{version}");
+    match download(&page) {
+        Ok(html) => {
+            // Only print short, printable excerpts from the public scan panel.
+            let html = String::from_utf8_lossy(&html);
+            for line in html
+                .lines()
+                .filter(|line| {
+                    let lower = line.to_ascii_lowercase();
+                    ["virustotal", "virus scan", "positives", "ct.exe", "flagged"]
+                        .iter()
+                        .any(|key| lower.contains(key))
+                })
+                .take(35)
+            {
+                let excerpt: String = line
+                    .trim()
+                    .chars()
+                    .filter(|c| c.is_ascii_graphic() || *c == ' ')
+                    .take(320)
+                    .collect();
+                println!("Package page | {excerpt}");
+            }
+        }
+        Err(err) => eprintln!("Scan panel unavailable: {err}"),
+    }
+    let feed = download(&format!(
+        "https://community.chocolatey.org/api/v2/package/ct/{version}"
+    ))?;
+    let release = format!("https://github.com/ct-rust/ct-rust/releases/download/ct-v{version}");
+    let name = format!("ct-{version}-{WINDOWS}.zip");
+    let zip = download(&format!("{release}/{name}"))?;
+    let checksums = String::from_utf8(download(&format!("{release}/SHA256SUMS"))?)?;
+    let zip_hash = digest(&zip);
+    let package_hash = digest(&feed);
+    println!("Windows ZIP SHA-256 {zip_hash}");
+    println!("Chocolatey feed SHA-256 {package_hash}");
+    ensure!(
+        checksums
+            .lines()
+            .any(|s| s == format!("{zip_hash}  {name}")),
+        "ZIP digest mismatch"
+    );
+    // The 0.1.1 community package postdates the release metadata. Pin the
+    // exact Windows-tested archive from Actions run 53304009256.
+    if version == "0.1.1" {
+        ensure!(
+            package_hash == "f3a0619d10f3f892c8b3664bd88c0cf50ed61cca591f212aa200917ce9474a6b",
+            "feed differs from the submitted archive"
+        );
+    } else {
+        ensure!(
+            checksums
+                .lines()
+                .any(|s| s == format!("{package_hash}  ct.{version}.nupkg")),
+            "feed differs from the release archive"
+        );
+    }
+    let exe = unzip(&zip, "ct.exe")?;
+    ensure!(unzip(&feed, "tools/ct.exe")? == exe, "executable mismatch");
+    println!("Identical ct.exe SHA-256 {}", digest(&exe));
+    println!("This verifies file identity only. Review the scanner findings separately.");
+    Ok(())
+}
+
 /// Repackage published Linux binaries without recompiling or changing them.
 pub fn debs_from_release() -> Result<()> {
     let dir = Path::new(DIST);

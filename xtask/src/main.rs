@@ -64,6 +64,7 @@ fn main() -> Result<()> {
             package::windows_packages(Path::new(package::DIST), Path::new("target/windows"))
         }
         ["catalog", source] => package::catalog(source),
+        ["review-chocolatey", version] => package::review_chocolatey(version),
         ["test-installed"] => package::smoke_test(Path::new("ct")),
         ["homebrew-local"] => package::homebrew_local(),
         ["publish-tap"] => package::publish_tap(),
@@ -72,7 +73,7 @@ fn main() -> Result<()> {
         ["release-build", key] => package::release_build(key),
         ["publish-release"] => package::publish(),
         _ => bail!(
-            "usage: cargo xtask ci | site | export-pages | github-pages | homebrew-local | publish-tap | package KEY | package manifests | test-packages | windows-packages | catalog SOURCE | test-installed | apt-repo | test-apt [--sign-only]"
+            "usage: cargo xtask ci | site | export-pages | github-pages | homebrew-local | publish-tap | package KEY | package manifests | test-packages | windows-packages | review-chocolatey VERSION | catalog SOURCE | test-installed | apt-repo | test-apt [--sign-only]"
         ),
     }
 }

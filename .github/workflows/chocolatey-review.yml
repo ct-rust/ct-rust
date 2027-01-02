@@ -1,0 +1,26 @@
+name: Review published Chocolatey files
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: CT version on the public Chocolatey feed
+        required: true
+        default: '0.1.1'
+        type: string
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: stable
+      - name: Compare feed, submission and release without installing or running ct
+        env:
+          CT_VERSION: ${{ inputs.version }}
+        run: cargo xtask review-chocolatey "$CT_VERSION"
