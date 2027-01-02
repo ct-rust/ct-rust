@@ -92,15 +92,19 @@ Run [Windows community packages](https://github.com/ct-rust/ct-rust/actions/work
 on `main` with the published tag, for example `ct-v0.1.1`. Leave
 `publish_chocolatey` off to validate both packages without publishing.
 The workflow installs and removes each package on Windows x64. It verifies
-the CLI version, checks that bare `ct` and `ct fake` only show help,
-and generates and inspects a small scan. Download the `windows-community`
-artifact from a successful run for submission.
+the CLI version and checks that bare `ct` and `ct fake` only show help.
+It generates a 4 × 5 × 6 scan, runs `ct fake` again, compares the saved
+bytes and checks the dimensions and voxel count via `ct info --json`.
+An independent Linux runner regenerates the Chocolatey package and all
+three manifests from the release ZIP. The files must match the Windows
+artifact byte for byte before publishing.
 
 To reproduce the candidate files locally, put the Windows ZIP and
 `SHA256SUMS` for the workspace version in `target/dist/`, then run
 `cargo xtask windows-packages`. The task checks the ZIP digest and the
 executable's x64 PE header before writing to `target/windows/`. It leaves
-the original download intact.
+the original download intact. Compare the logged SHA-256 with the tested
+`windows-community` artifact for this version.
 
 - For [WinGet](https://learn.microsoft.com/en-us/windows/package-manager/package/repository),
   submit only the three YAML files under
@@ -116,7 +120,25 @@ the original download intact.
 The v0.1.1 community package updates the project links and verification
 instructions. The [GitHub release](https://github.com/ct-rust/ct-rust/releases/tag/ct-v0.1.1)
 keeps its original `.nupkg` and checksums. Both packages contain the same
-`ct.exe`. Confirm each catalog lists the release before announcing availability.
+`ct.exe`. The SHA-256 of the [Chocolatey submission](https://github.com/ct-rust/ct-rust/actions/runs/53304009256/job/165076659011)
+is `f3a0619d10f3f892c8b3664bd88c0cf50ed61cca591f212aa200917ce9474a6b`.
+
+### Verify the public listings
+
+Run [Windows public catalogs](https://github.com/ct-rust/ct-rust/actions/workflows/windows-catalogs.yml)
+on the branch for the release. Each package manager uses a fresh runner.
+Read the run summary for each source. An absent version skips installation.
+A query error fails the job. When the version is available, the workflow
+installs it from the public source, tests the command and verifies removal.
+For Chocolatey it first tries `choco install ct`. If the default search
+has no listing and installation fails, it tests the explicit version and
+records the fallback in the summary.
+Confirm both installations before announcing availability.
+
+For a read-only lookup on Windows, use `cargo xtask catalog winget` or
+`cargo xtask catalog chocolatey`. Each prints the workspace version and
+`available=true` or `available=false`. Chocolatey also prints `listed` for
+the default search without a version.
 
 ## Distribution after a release
 

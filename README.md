@@ -10,6 +10,13 @@ on macOS or Linux.
 brew install ct-rust/tap/ct
 ```
 
+On Windows x64, [install with Chocolatey](INSTALL.md#chocolatey) in an
+elevated PowerShell session.
+
+```powershell
+choco install ct --version=0.1.1 --source https://community.chocolatey.org/api/v2/
+```
+
 To build from a checkout instead, run `cargo install --locked --path ct`
 from the workspace root with Rust 1.99 or later.
 

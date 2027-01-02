@@ -547,19 +547,18 @@ pub fn release_build(key: &str) -> Result<()> {
 
 /// Probe a public catalog without installing anything on the caller's machine.
 pub fn catalog(source: &str) -> Result<()> {
+    const CHOCO: &[&str] = &[
+        "choco",
+        "search",
+        "ct",
+        "--exact",
+        "--limit-output",
+        "--no-color",
+        "--source",
+        "https://community.chocolatey.org/api/v2/",
+    ];
     let args: &[&str] = match source {
-        "chocolatey" => &[
-            "choco",
-            "search",
-            "ct",
-            "--exact",
-            "--version",
-            VERSION,
-            "--limit-output",
-            "--no-color",
-            "--source",
-            "https://community.chocolatey.org/api/v2/",
-        ],
+        "chocolatey" => CHOCO,
         "winget" => &[
             "winget",
             "show",
@@ -575,21 +574,32 @@ pub fn catalog(source: &str) -> Result<()> {
         ],
         _ => anyhow::bail!("expected chocolatey or winget"),
     };
-    let result = Command::new(args[0])
-        .args(&args[1..])
+    let mut command = Command::new(args[0]);
+    command.args(&args[1..]);
+    // Chocolatey can serve an explicit version before default search lists it.
+    if source == "chocolatey" {
+        let listed = query_catalog(source, &mut command)?;
+        println!("listed={listed}");
+        command.args(["--version", VERSION]);
+    }
+    let available = query_catalog(source, &mut command)?;
+    println!("version={VERSION}");
+    println!("available={available}");
+    Ok(())
+}
+
+fn query_catalog(source: &str, command: &mut Command) -> Result<bool> {
+    let result = command
         .output()
-        .with_context(|| format!("starting {}", args[0]))?;
+        .with_context(|| format!("querying {source}"))?;
     let code = result.status.code().context("catalog query interrupted")?;
     let stdout = String::from_utf8_lossy(&result.stdout);
-    let available = catalog_result(source, code as u32, stdout.trim()).with_context(|| {
+    catalog_result(source, code as u32, stdout.trim()).with_context(|| {
         format!(
             "{source} query returned {code}: {stdout} {}",
             String::from_utf8_lossy(&result.stderr)
         )
-    })?;
-    println!("version={VERSION}");
-    println!("available={available}");
-    Ok(())
+    })
 }
 
 fn catalog_result(source: &str, code: u32, response: &str) -> Result<bool> {

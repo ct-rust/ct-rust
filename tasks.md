@@ -9,16 +9,21 @@
 - [x] Submit [WinGet v0.1.1](https://github.com/microsoft/winget-pkgs/pull/525948).
 - [x] Submit [Chocolatey `ct` v0.1.1](https://github.com/ct-rust/ct-rust/actions/runs/53304009256/job/165076659011)
   to the community repository.
-- [ ] Reproduce the Windows-tested Chocolatey package byte for byte on
-  macOS and Linux. Compare the whole archive with the expected package
+- [x] Reproduce the Windows-tested Chocolatey package byte for byte on
+  macOS and [Linux](https://github.com/ct-rust/ct-rust/actions/runs/53304712743/job/165078832240).
+  Compare the whole archive with the expected package
   so extra install scripts and untracked entries fail verification.
-- [ ] Test the installed `ct fake` with an existing phantom, and check the
+- [x] Test the installed `ct fake` with an existing phantom, and check the
   resulting volume dimensions through the CLI's JSON interface.
-- [ ] Probe each public catalog on a clean Windows runner. Report an
+- [x] Probe each public catalog on a clean Windows runner. Report an
   unavailable version separately from network or installation failures.
   Install, test and uninstall the exact version when it is available.
-- [ ] Check both public catalogs after moderation and confirm installation
-  without local sources.
+- [x] Verify [Chocolatey installation by version](https://github.com/ct-rust/ct-rust/actions/runs/53304705957/job/165078190825)
+  against the community feed, including smoke tests and removal.
+- [ ] Test plain `choco install ct` independently of the version-specific
+  download. Report when only the explicit version works.
+- [ ] Confirm the default Chocolatey install and the public WinGet install
+  after moderation.
 
 ## Pure Rust migration
 

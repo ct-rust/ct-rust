@@ -1,7 +1,7 @@
 # Install CT Rust
 
 The [existing ct crate](https://docs.rs/ct/0.1.0/ct/) is a different project.
-Use Homebrew or the checkout command for CT Rust.
+Use Homebrew, [Chocolatey](#chocolatey) or the checkout command for CT Rust.
 
 ## From the checkout
 
@@ -40,6 +40,20 @@ To update an installed copy, run `brew update` followed by
 Starting with v0.1.1, `ct fake` prints help and leaves any existing
 `phantom.nii.gz` untouched. Use `ct fake -o sample.nii.gz` to write a new file.
 
+## Chocolatey
+
+On Windows x64, use an elevated PowerShell session. The community feed
+[serves v0.1.1 by version](https://github.com/ct-rust/ct-rust/actions/runs/53304705957/job/165078190825)
+while the default listing is under review.
+
+```powershell
+choco install ct --version=0.1.1 --source https://community.chocolatey.org/api/v2/
+ct --version
+ct fake
+```
+
+If you use an offline feed, see [Local Windows package](#local-windows-package).
+
 ## Package channels
 
 Check each channel's prerequisites before installing.
@@ -49,12 +63,20 @@ Check each channel's prerequisites before installing.
 | Cargo | Obtain the registry names and release the seven crates under unused versions | `cargo install ct` |
 | Homebrew | [Public CT tap](https://github.com/ct-rust/homebrew-tap) | `brew install ct-rust/tap/ct` |
 | WinGet | Windows x64, after [the submission](https://github.com/microsoft/winget-pkgs/pull/525948) reaches the community catalog | `winget install --id ct-rust.ct --exact` |
-| Chocolatey | Windows x64, after community approval or from the [local feed](#local-windows-package) | `choco install ct` |
+| Chocolatey | Windows x64, use the [versioned command](#chocolatey) until default listing approval | `choco install ct` |
 | Scoop | After the bucket is published, run `scoop bucket add ct-rust https://github.com/ct-rust/scoop-bucket` | `scoop install ct` |
 | Debian and Ubuntu | Add a signed source as described below | `sudo apt install ct` |
 
 The project's binaries target Intel and Apple Silicon Macs, amd64 and arm64 Linux,
 and x64 Windows. See [packaging](packaging/README.md) to build these files.
+
+On Windows, check for the required version in the public source before
+installing. If the listing is pending, use the [local package](#local-windows-package).
+
+```powershell
+winget show --id ct-rust.ct --exact --source winget --version 0.1.1
+choco search ct --exact --version=0.1.1 --source https://community.chocolatey.org/api/v2/
+```
 
 ### Local Windows package
 
