@@ -3,8 +3,19 @@
 Read, write, and process 3D computed tomography images in Rust. Start with a
 synthetic phantom and inspect the result in the [interactive documentation](ct-rust.github.io/).
 
+Install from the [public Homebrew tap](https://github.com/ct-rust/homebrew-tap)
+on macOS or Linux.
+
 ```sh
-cargo install --locked --path ct
+brew install ct-rust/tap/ct
+```
+
+To build from a checkout instead, run `cargo install --locked --path ct`
+from the workspace root with Rust 1.99 or later.
+
+Try the installed command in an empty directory.
+
+```sh
 ct
 ct fake --seed 42 --shape 128,128,41 -o scan.nii.gz
 ct info scan.nii.gz
@@ -17,8 +28,8 @@ ct measure scan.nii.gz mask.nii.gz --json
 ct window scan.nii.gz overlay.png --mask mask.nii.gz
 ```
 
-Run from the workspace root with Rust 1.99 or later. Use fresh filenames.
-Run `ct help <COMMAND>` for examples. For scripts, `ct series`, `ct info`,
+Use fresh filenames. Run `ct help <COMMAND>` for examples. For scripts,
+`ct series`, `ct segments`, `ct info`,
 `ct locate`, `ct compare` and `ct measure` accept `--json`.
 See [INSTALL.md](INSTALL.md) for Cargo, Homebrew, Chocolatey, Scoop, and APT.
 

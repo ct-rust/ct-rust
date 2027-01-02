@@ -1,7 +1,7 @@
 # Install CT Rust
 
 The [existing ct crate](https://docs.rs/ct/0.1.0/ct/) is a different project.
-Use the checkout command until CT Rust has a confirmed registry release.
+Use Homebrew or the checkout command for CT Rust.
 
 ## From the checkout
 
@@ -19,28 +19,32 @@ The standalone CLI crate can also be installed with
 
 ## Homebrew
 
-Once the public tap and matching release are available, install on macOS
-or Linux with one command.
+Install on macOS or Linux. Homebrew automatically adds the
+[public tap](https://github.com/ct-rust/homebrew-tap) and downloads the
+matching [release](https://github.com/ct-rust/ct-rust/releases/latest)
+for Apple Silicon, Intel x86-64 or Linux arm64.
 
 ```sh
 brew install ct-rust/tap/ct
+ct --version
+brew test ct-rust/tap/ct
 ```
 
-Homebrew resolves `ct-rust/tap` to [ct-rust/homebrew-tap](https://github.com/ct-rust/homebrew-tap).
-If cloning stops at `could not read Username`, check whether the repository
-is publicly accessible. A public tap should require no GitHub credentials.
-Until publication, use the [checkout instructions](#from-the-checkout).
+If an earlier attempt failed while cloning the missing repository,
+retry `brew install ct-rust/tap/ct`. No GitHub login is required.
+If Homebrew reported that it cloned an empty repository, run
+`brew untap ct-rust/tap` first to remove that cached empty checkout.
+To update an installed copy, run `brew update` followed by
+`brew upgrade ct-rust/tap/ct`.
 
 ## Package channels
 
-This checkout contains the packaging definitions. The following commands
-require the respective registry release or repository setup. No public
-package availability is assumed.
+Check each channel's prerequisites before installing.
 
 | Channel | One-time setup or prerequisite | Install |
 | --- | --- | --- |
 | Cargo | Obtain the registry names and release the seven crates under unused versions | `cargo install ct` |
-| Homebrew | Requires the public tap and matching GitHub release | `brew install ct-rust/tap/ct` |
+| Homebrew | [Public CT tap](https://github.com/ct-rust/homebrew-tap) | `brew install ct-rust/tap/ct` |
 | Chocolatey | Use a feed containing the approved package, or add the local feed below | `choco install ct` |
 | Scoop | After the bucket is published, run `scoop bucket add ct-rust https://github.com/ct-rust/scoop-bucket` | `scoop install ct` |
 | Debian and Ubuntu | Add a signed source as described below | `sudo apt install ct` |
@@ -60,7 +64,8 @@ choco install ct --source=ct-local
 
 ### Debian and Ubuntu
 
-For a single downloaded package, verify its checksum and use
+For a single downloaded package, verify its checksum (for v0.1.0, use
+[SHA256SUMS.deb](https://github.com/ct-rust/ct-rust/releases/download/ct-v0.1.0/SHA256SUMS.deb)) and use
 `sudo apt install ./ct_0.1.0_amd64.deb` or the arm64 equivalent.
 
 For updates through APT, first obtain the repository URL and signing key

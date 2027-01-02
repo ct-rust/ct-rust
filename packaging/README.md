@@ -67,10 +67,10 @@ Keep `target/homebrew-local` and `target/homebrew-archives` in place
 for the test. To return to the public source, uninstall the test formula
 and run `brew untap ct-rust/tap` before installing the public release.
 
-For the public channel, a maintainer must first make the project and tap
-public. If the tap does not exist, create it once with
-`gh repo create ct-rust/homebrew-tap --public`. Publishing the main
-release alone leaves the separate tap unchanged.
+The [public tap](https://github.com/ct-rust/homebrew-tap) has its own
+[install workflow](https://github.com/ct-rust/homebrew-tap/actions/workflows/install.yml).
+It installs the fully qualified formula on clean Apple Silicon and Intel
+Macs. Publishing the main release alone leaves the separate tap unchanged.
 
 After the tagged release is public, run these commands from the matching
 checkout with GitHub CLI and Git write access to the tap.
@@ -87,6 +87,13 @@ the formula, and checks for exact agreement. It then commits only
 `Formula/ct.rb` in a temporary clone and pushes to the default branch.
 
 ## Distribution after a release
+
+The **Verify Debian packages from published binaries** workflow takes a
+release tag matching the workspace version. It checks the Linux archives
+against `SHA256SUMS`, runs `cargo xtask package debs` to wrap the original
+executables and tests installation through a signed repository on amd64
+and arm64. Compare the two runs' checksums before publishing the Debian
+artifacts. CT v0.1.0 distributes those checksums as `SHA256SUMS.deb`.
 
 - Scoop maintainers copy `ct.json` to `bucket/ct.json` in
   `ct-rust/scoop-bucket`.

@@ -165,7 +165,7 @@ ct resample region.nii.gz labels.nii.gz --spacing 1 --labels</code></pre>
     <div>
       <p class="eyebrow">Installation</p>
       <h2>Package channels</h2>
-      <p>Use Cargo from the checkout. Homebrew requires the public tap and matching release. Chocolatey, Scoop and APT require published packages and a configured source.</p>
+      <p>Install from the <a href="https://github.com/ct-rust/homebrew-tap">public Homebrew tap</a> on macOS or Linux, or use Cargo from the checkout. Chocolatey, Scoop and APT require a configured package source.</p>
       <p><a href={repo+'/blob/main/INSTALL.md'}>Read the installation guide ↗</a></p>
     </div>
     <dl>

@@ -19,17 +19,17 @@ viewer stack and its display tests. The seven product crates and private
   checkout installs before a public tap exists. Exercise tap, install,
   and formula tests with a local archive. Prepare the public formula
   separately and check its release dependencies before publication.
-- [ ] Confirm `brew install` and `brew test` in the macOS Packages job.
-  The isolated local tap passed `brew readall` and `brew fetch`. Its
-  downloaded binary passed the formula's smoke test. The local sandbox
-  denied Homebrew's installation socket. Verify the public tap from a
-  clean install after publishing the matching archives and formula.
+- [x] Confirm `brew install ct-rust/tap/ct`, `brew test`, bare CLI help
+  and DICOM import from the [public Homebrew tap](https://github.com/ct-rust/homebrew-tap/actions/runs/53293242763)
+  on a fresh Mac. Test [recovery from a cached empty tap](https://github.com/ct-rust/homebrew-tap/actions/runs/53293867108/job/165044170458)
+  and verify all four archive digests against the release.
 - [x] P1. Move CI, APT and Pages orchestration into Rust. Keep Make targets
   as command aliases. Verify the Pages bundle and use the optional Rust
   OpenPGP library for disposable APT signing keys.
-- [ ] Confirm the signed Debian installation in the Packages workflow.
-  Local signature verification passed. The local container socket was
-  unavailable. Confirm installation on Windows with Chocolatey as well.
+- [x] Confirm [Windows installation with Chocolatey](https://github.com/ct-rust/ct-rust/actions/runs/53292265589/job/165039172566)
+  and [signed Debian installation](https://github.com/ct-rust/ct-rust/actions/runs/53293415967)
+  on amd64 and arm64. Include explicit parent directory entries for dpkg
+  and check their ordering and permissions during package validation.
 
 Production APT signing still delegates to the operator's GnuPG keyring.
 The test signer avoids that dependency. For a fully Rust production
