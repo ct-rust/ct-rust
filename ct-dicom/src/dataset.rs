@@ -15,6 +15,8 @@ pub enum Syntax {
     Implicit,
     Rle,
     Jpeg,
+    JpegLs,
+    Jpeg2000,
 }
 
 struct Element<'a> {
@@ -157,7 +159,9 @@ impl Parser {
                                 | 0x00209111
                         )));
             if key == PIXELS && len == UNDEFINED {
-                if depth != 0 || vr != *b"OB" || !matches!(self.syntax, Syntax::Rle | Syntax::Jpeg)
+                if depth != 0
+                    || vr != *b"OB"
+                    || matches!(self.syntax, Syntax::Explicit | Syntax::Implicit)
                 {
                     return Err(Error::Unsupported);
                 }
@@ -190,6 +194,8 @@ impl Parser {
                     b"1.2.840.10008.1.2.1" => Syntax::Explicit,
                     b"1.2.840.10008.1.2.5" => Syntax::Rle,
                     b"1.2.840.10008.1.2.4.70" | b"1.2.840.10008.1.2.4.57" => Syntax::Jpeg,
+                    b"1.2.840.10008.1.2.4.80" => Syntax::JpegLs,
+                    b"1.2.840.10008.1.2.4.90" => Syntax::Jpeg2000,
                     _ => return Err(Error::Unsupported),
                 };
             }

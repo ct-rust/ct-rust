@@ -78,7 +78,8 @@ Rust library and CLI build.
   Each file has a 320 MiB limit, a combined budget of 500,000 elements,
   sequence items and encapsulated pixel items, and a maximum sequence
   depth of 16. Accept native implicit or explicit VR little-endian data,
-  RLE Lossless and JPEG Lossless Process 14. Read Enhanced CT geometry and rescale
+  RLE Lossless, JPEG Lossless Process 14, JPEG-LS Lossless (.80) and
+  JPEG 2000 Lossless (.90). Read Enhanced CT geometry and rescale
   transforms from shared or per-frame functional groups. Reject ambiguous
   definitions. Sort frames by the dot
   product of Image Position (Patient) and the normalized cross product of the
@@ -132,7 +133,8 @@ Rust library and CLI build.
 - [RLE](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/sect_A.4.2.html)
   requires a single fragment per frame. JPEG frames can span fragments.
   Each fragment must have an even payload length of at least two bytes.
-  Stream JPEG data to the end-of-image marker and allow a single trailing
+  Follow length-delimited marker segments and coded data to the end of each
+  JPEG, JPEG-LS or JPEG 2000 frame. Allow a single trailing
   zero pad byte in the last item. No item may contain parts of two frames.
   Check the Basic Offset Table when present against actual frame starts,
   counting from the first fragment's item tag and including item headers.
@@ -140,6 +142,12 @@ Rust library and CLI build.
   appear together, with one entry per frame, one fragment per frame and
   an empty Basic Offset Table. Verify lengths excluding item headers and
   DICOM padding. Reject missing, surplus and inconsistent pixel items.
+- For JPEG-LS and JPEG 2000, bound each frame to 64 MiB of encoded data
+  and 16,777,216 samples. Require one full-resolution component, matching
+  dimensions and Bits Stored. Decode JPEG-LS bit patterns with one scan and
+  NEAR zero. Require a raw JPEG 2000 Part 1 stream with matching signedness,
+  reversible coding and no quantization. Reject .81, .91, JP2 and HTJ2K.
+  Apply DICOM sign extension and per-frame HU scaling before sorting.
 - `resample INPUT OUTPUT --spacing S` outputs an isotropic RAS+ sform
   with positive spacing S in mm. Use the coded sform, falling back to a
   coded qform when absent. Convert known spatial units to mm. Reject

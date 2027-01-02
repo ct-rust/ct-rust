@@ -59,6 +59,7 @@ fn main() -> Result<()> {
         #[cfg(feature = "apt-test")]
         ["test-apt", "--sign-only"] => apt::test(false),
         ["package", "manifests"] => package::manifests(),
+        ["package", "crates"] => package::crates(),
         ["package", "debs"] => package::debs_from_release(),
         ["windows-packages"] => {
             package::windows_packages(Path::new(package::DIST), Path::new("target/windows"))

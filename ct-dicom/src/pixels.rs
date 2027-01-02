@@ -4,7 +4,9 @@ use crate::{
     dataset::{Dataset, Syntax},
 };
 use jpeg_decoder::{CodingProcess, Decoder, PixelFormat};
-use std::io::{self, Read};
+use std::io::{self, BufRead, Read};
+
+mod lossless;
 
 /// Feed only Item values to the JPEG decoder. The wire offset also counts
 /// the eight-byte Item headers, as required by DICOM PS3.5 A.4.
@@ -22,10 +24,23 @@ impl<'a> Fragments<'a> {
     }
 }
 
+impl BufRead for Fragments<'_> {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        if self.unread.is_empty() {
+            self.unread = self.take_item().unwrap_or_default();
+        }
+        Ok(self.unread)
+    }
+
+    fn consume(&mut self, n: usize) {
+        self.unread = &self.unread[n..];
+    }
+}
+
 impl Read for Fragments<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if self.unread.is_empty() && !buf.is_empty() {
-            self.unread = self.take_item().unwrap_or_default();
+        if !buf.is_empty() {
+            self.fill_buf()?;
         }
         self.unread.read(buf)
     }
@@ -148,12 +163,17 @@ impl<'a> Frames<'a> {
                 if offsets.get(index).is_some_and(|&offset| offset != start) {
                     return Err(Error::Pixels);
                 }
-                // Let the JPEG parser consume through EOI, including markers
-                // split across items. Marker-like bytes in APP data are legal.
-                decoded = if *syntax == Syntax::Jpeg {
-                    jpeg(&mut *stream, self.shape)?
-                } else {
-                    rle(stream.take_item().ok_or(Error::Pixels)?, self.shape)?
+                decoded = match *syntax {
+                    Syntax::Jpeg => jpeg(&mut *stream, self.shape)?,
+                    Syntax::Rle => rle(stream.take_item().ok_or(Error::Pixels)?, self.shape)?,
+                    Syntax::JpegLs | Syntax::Jpeg2000 => lossless::decode(
+                        stream,
+                        *syntax,
+                        self.shape,
+                        (16 - self.shift) as u8,
+                        self.signed,
+                    )?,
+                    Syntax::Explicit | Syntax::Implicit => return Err(Error::Pixels),
                 };
                 if !matches!(stream.unread, [] | [0])
                     || stream.items.len() < self.frames.len()

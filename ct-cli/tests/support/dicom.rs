@@ -5,6 +5,8 @@ pub enum Syntax {
     Implicit,
     Rle,
     Jpeg,
+    JpegLs(u8, bool),
+    Jpeg2000(u8, bool),
 }
 use Syntax::*;
 
@@ -126,6 +128,63 @@ fn jpeg_frame(split: bool, z: u16) -> Vec<u8> {
     data
 }
 
+/// Repeated values, both sides of the sign bit, extrema and a ramp wrapping
+/// at the stored precision. Distinct planes expose frame ordering mistakes.
+pub fn sample(i: u32, z: u16, bits: u8) -> u16 {
+    let sign = 1 << (bits - 1);
+    let mask = u16::MAX >> (16 - bits);
+    match i % 19 {
+        0..=2 => 0,
+        3 => sign - 1,
+        4 => sign,
+        5 => mask,
+        _ => (i as u16).wrapping_add(z * 2000) & mask,
+    }
+}
+
+// Use different implementations from the decoders in ct-dicom. Comments
+// include false end markers to exercise fragment handling with no offsets.
+fn lossless_frame(syntax: Syntax, pixels: &[u16], w: u32, h: u32, extra_markers: bool) -> Vec<u8> {
+    match syntax {
+        JpegLs(bits, _) => {
+            let mut options = jpegls::EncodeOptions::default();
+            options.precision = Some(bits);
+            if extra_markers {
+                options.restart_interval_rows = 2;
+            }
+            let mut data = Vec::new();
+            jpegls::encode_image(pixels, w, h, 1, &options, &mut data).unwrap();
+            if extra_markers {
+                data.splice(2..2, [0xff, 0xe1, 0, 7, 0xff, 0xd9, 0xff, 0xd8, 42]);
+            }
+            data
+        }
+        Jpeg2000(bits, signed) => {
+            let bytes: Vec<_> = pixels.iter().flat_map(|v| v.to_le_bytes()).collect();
+            let options = j2k_native::EncodeOptions {
+                reversible: true,
+                use_mct: false,
+                use_ht_block_coding: false,
+                write_sop: extra_markers,
+                write_eph: extra_markers,
+                tile_size: (w == 32).then_some((16, 16)),
+                num_decomposition_levels: if w < 10 { 1 } else { 2 },
+                ..Default::default()
+            };
+            let mut data = j2k_native::encode(&bytes, w, h, 1, bits, signed, &options).unwrap();
+            if extra_markers {
+                let after_siz = 4 + usize::from(u16::from_be_bytes([data[4], data[5]]));
+                data.splice(
+                    after_siz..after_siz,
+                    [0xff, 0x64, 0, 9, 0, 1, 0xff, 0xd9, 0xff, 0x4f, 42],
+                );
+            }
+            data
+        }
+        _ => unreachable!(),
+    }
+}
+
 pub fn encoded(s: Syntax, input: Input, [w, h]: [u16; 2], table: Table, split: bool) -> Vec<u8> {
     let enhanced = matches!(input, Input::Enhanced);
     let oblique = matches!(input, Input::Oblique(_));
@@ -141,6 +200,8 @@ pub fn encoded(s: Syntax, input: Input, [w, h]: [u16; 2], table: Table, split: b
         Implicit => "1.2.840.10008.1.2",
         Rle => "1.2.840.10008.1.2.5",
         Jpeg => "1.2.840.10008.1.2.4.70",
+        JpegLs(..) => "1.2.840.10008.1.2.4.80",
+        Jpeg2000(..) => "1.2.840.10008.1.2.4.90",
     };
     let meta = [
         s.field(0x20001, "OB", [0, 1]),
@@ -208,7 +269,15 @@ pub fn encoded(s: Syntax, input: Input, [w, h]: [u16; 2], table: Table, split: b
     if !enhanced {
         out.extend(&spacing);
     }
-    for (i, n) in [16, 16, 15, 0].into_iter().enumerate() {
+    let (bits, signed) = match s {
+        JpegLs(bits, signed) | Jpeg2000(bits, signed) => (bits, signed),
+        _ => (16, false),
+    };
+    let stored = u16::from(bits);
+    for (i, n) in [16, stored, stored - 1, u16::from(signed)]
+        .into_iter()
+        .enumerate()
+    {
         out.extend(us(0x280100 + i as u32, n));
     }
     let transform = |z: u16| {
@@ -265,17 +334,18 @@ pub fn encoded(s: Syntax, input: Input, [w, h]: [u16; 2], table: Table, split: b
     let mut extended_offsets = vec![];
     let mut lengths = vec![];
     for z in order {
-        let pixels: Vec<_> = (0..w * h)
-            .map(|i| {
-                if oblique {
-                    (z * w * h + i) * 1000
-                } else {
-                    z * 2000 + i
-                }
+        let pixels: Vec<_> = (0..u32::from(w) * u32::from(h))
+            .map(|i| match s {
+                JpegLs(..) | Jpeg2000(..) => sample(i, z, bits),
+                _ if oblique => (z * w * h + i as u16) * 1000,
+                _ => z * 2000 + i as u16,
             })
             .collect();
         let mut frame = match s {
             Jpeg => jpeg_frame(split, z),
+            JpegLs(..) | Jpeg2000(..) => {
+                lossless_frame(s, &pixels, w.into(), h.into(), split || z == 1)
+            }
             Rle => rle(&pixels, w.into()),
             _ => {
                 payload.extend(pixels.iter().flat_map(|v| v.to_le_bytes()));
@@ -292,7 +362,11 @@ pub fn encoded(s: Syntax, input: Input, [w, h]: [u16; 2], table: Table, split: b
         if frame.len() % 2 == 1 {
             frame.push(0);
         }
-        if split {
+        if split && matches!(s, JpegLs(..) | Jpeg2000(..)) {
+            for part in frame.chunks(2) {
+                payload.extend(item(part));
+            }
+        } else if split {
             let tail = frame.len() - 2;
             let mid = 20 + 2 * usize::from(z);
             payload.extend(item(&frame[..8]));
@@ -308,7 +382,7 @@ pub fn encoded(s: Syntax, input: Input, [w, h]: [u16; 2], table: Table, split: b
             payload.extend(item(&frame));
         }
     }
-    if matches!(s, Jpeg | Rle) {
+    if !matches!(s, Explicit | Implicit) {
         if table == Table::Extended {
             out.extend(s.field(0x7fe00001, "OV", extended_offsets));
             out.extend(s.field(0x7fe00002, "OV", lengths));

@@ -113,6 +113,7 @@ ct window scan.nii.gz changes.png --mask changes.nii.gz --slice 20</code></pre>
       <p>Start in an empty directory. Generate the viewer’s phantom as 41 classic CT slices and a DICOMDIR index. No patient files are needed.</p>
       <p>Measure a region on the original grid, then export and restore a binary segmentation. Check that <code>difference</code> is zero. Keep the original study for both SEG commands. The seed repeats the pixels, while each export assigns new identifiers.</p>
       <p>For other studies, replace <code>study/DICOMDIR</code> with an index or a folder of CT files. Add <code>--recursive</code> for nested folders. Keep outputs outside the input directory.</p>
+      <p><a href={repo+'/releases/tag/ct-v0.2.0'}>CT 0.2.0</a> adds JPEG-LS Lossless (.80) and JPEG 2000 Lossless (.90) for classic and Enhanced CT. Use the same import command for signed and unsigned 12–16 bit scans. See <a href={repo+'/blob/main/ct-dicom/README.md#import'}>supported DICOM encodings</a>.</p>
       <p>For multiple series, add a unique <code>--series-number</code> from the listing to the import and both SEG commands. For repeated or missing numbers, use <code>--series-from study/member.dcm</code>. SEG retains identifying UIDs.</p>
       <p>Use <code>--add-mask</code> for additional masks from the same algorithm. List their numbers with <code>ct segments</code> and import one with <code>--segment-number</code>. Use <code>--labels</code> when resampling masks.</p>
       <p><a href={repo+'/raw/refs/heads/main/ct-cli/tests/fixtures/seg-45.zip'}>Download a synthetic CT and SEG sample (ZIP)</a> to check another reader. Expect 37 selected voxels, including all five in the final row.</p>
@@ -167,12 +168,12 @@ ct resample region.nii.gz labels.nii.gz --spacing 1 --labels</code></pre>
       <p class="eyebrow">Installation</p>
       <h2>Package channels</h2>
       <p>Use the <a href="https://github.com/ct-rust/homebrew-tap">public Homebrew tap</a> on macOS or Linux. For a source build, run the Cargo command in the workspace.</p>
-      <p>On Windows x64, use the versioned Chocolatey command in an elevated PowerShell session. The default listing and the <a href="https://github.com/microsoft/winget-pkgs/pull/525948">WinGet submission</a> are under review.</p>
-      <p>Scoop and APT require a configured package source.</p>
+      <p>On Windows x64, add the <a href="https://github.com/ct-rust/scoop-bucket">CT Scoop bucket</a> first. The <a href="https://github.com/microsoft/winget-pkgs/pull/525948">WinGet submission</a> is under review. Defer installing Chocolatey v0.1.1 while its <a href={repo+'/blob/main/packaging/README.md#review-a-chocolatey-scan'}>scan notice</a> is investigated.</p>
+      <p>For Debian and Ubuntu, choose the amd64 or arm64 package from the <a href={repo+'/releases/tag/ct-v0.2.0'}>release downloads</a>. Verify the checksum before installation.</p>
       <p><a href={repo+'/blob/main/INSTALL.md'}>Read the installation guide ↗</a></p>
     </div>
     <dl>
-      {#each [['Cargo','cargo install --locked --path ct'],['Homebrew','brew install ct-rust/tap/ct'],['Chocolatey','choco install ct --version=0.1.1 --source https://community.chocolatey.org/api/v2/'],['Scoop','scoop install ct'],['APT','sudo apt install ct']] as [tool,cmd]}
+      {#each [['Cargo','cargo install --locked --path ct'],['Homebrew','brew install ct-rust/tap/ct'],['Scoop','scoop bucket add ct-rust https://github.com/ct-rust/scoop-bucket'],['Windows x64','scoop install ct'],['Debian amd64','sudo apt install ./ct_0.2.0_amd64.deb'],['Debian arm64','sudo apt install ./ct_0.2.0_arm64.deb']] as [tool,cmd]}
         <div><dt>{tool}</dt><dd><code>{cmd}</code></dd></div>
       {/each}
     </dl>

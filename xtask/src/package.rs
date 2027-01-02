@@ -13,6 +13,15 @@ use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const DIST: &str = "target/dist";
 pub const ARCHES: [&str; 2] = ["amd64", "arm64"];
+const CRATES: [&str; 7] = [
+    "ct-core",
+    "ct-fake",
+    "ct-dicom",
+    "ct-process",
+    "ct-nifti",
+    "ct-cli",
+    "ct",
+];
 const LICENSE: &[u8] = include_bytes!("../../LICENSE.md");
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 const TARGETS: [(&str, &str); 5] = [
@@ -379,8 +388,47 @@ pub fn debs_from_release() -> Result<()> {
     fs::write(dir.join("SHA256SUMS.deb"), checksums)?;
     Ok(())
 }
+/// Build from the normalized archives together. This exercises sibling
+/// dependencies even when the crates.io names are unavailable.
+pub fn crates() -> Result<()> {
+    crate::cargo(&[
+        "package",
+        "--workspace",
+        "--exclude",
+        "xtask",
+        "--locked",
+        "--no-verify",
+    ])?;
+    let root = tempfile::tempdir_in("target")?;
+    let mut manifest =
+        String::from("[workspace]\nresolver = \"3\"\nmembers = [\"ct-*/\"]\n\n[patch.crates-io]\n");
+    for name in CRATES {
+        let stem = format!("{name}-{VERSION}");
+        let file = fs::File::open(format!("target/package/{stem}.crate"))?;
+        tar::Archive::new(GzDecoder::new(file)).unpack(root.path())?;
+        manifest.push_str(&format!("{name} = {{ path = \"{stem}\" }}\n"));
+    }
+    fs::write(root.path().join("Cargo.toml"), manifest)?;
+    fs::copy("Cargo.lock", root.path().join("Cargo.lock"))?;
+    crate::run(
+        Command::new("cargo")
+            .args(["build", "--workspace", "--manifest-path"])
+            .arg(root.path().join("Cargo.toml")),
+    )?;
+    fs::create_dir_all(DIST)?;
+    for name in CRATES {
+        let file = format!("{name}-{VERSION}.crate");
+        fs::copy(
+            Path::new("target/package").join(&file),
+            Path::new(DIST).join(file),
+        )?;
+    }
+    Ok(())
+}
+
 fn sums(dir: &Path) -> Result<String> {
     let mut names = TARGETS.map(|(_, t)| archive(t)).to_vec();
+    names.extend(CRATES.map(|name| format!("{name}-{VERSION}.crate")));
     names.extend(ARCHES.map(deb_name));
     names.extend([
         "ct.rb".into(),
@@ -616,7 +664,9 @@ pub fn verify() -> Result<()> {
             }
         }
     }
-    println!("Verified all five targets, Debian archives, NuGet, Scoop and Homebrew");
+    println!(
+        "Verified the seven crate checksums, five targets, Debian archives, NuGet, Scoop and Homebrew"
+    );
     Ok(())
 }
 
@@ -875,6 +925,9 @@ mod tests {
     fn public_tap_requires_matching_binaries_and_formula() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let dir = tmp.path();
+        for name in CRATES {
+            fs::write(dir.join(format!("{name}-{VERSION}.crate")), name)?;
+        }
         for (_, target) in TARGETS {
             fs::write(dir.join(archive(target)), target)?;
         }

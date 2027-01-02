@@ -84,7 +84,7 @@ enum Command {
     },
     /// Convert one CT series to NIfTI
     #[command(
-        after_help = example("import series/ scan.nii.gz\n\nAccepts native little-endian, RLE and JPEG Lossless CT.\nKeep output outside the source directory. Pixel data may identify people.")
+        after_help = example("import series/ scan.nii.gz\n\nAccepts native little-endian CT and lossless RLE, JPEG, JPEG-LS (.80)\nand JPEG 2000 (.90). Keep output outside the source directory.\nPixel data may identify people.")
     )]
     Import {
         /// CT file, DICOMDIR or directory (one series unless selected)

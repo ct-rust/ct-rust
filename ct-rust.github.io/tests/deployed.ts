@@ -18,7 +18,11 @@ for (let attempt = 1; ; attempt++) {
     const html = (await download(site)).toString('utf8');
     assert.ok(html.includes('<canvas'), 'Viewer canvas missing');
     assert.ok(html.includes('brew install ct-rust/tap/ct'), 'Homebrew command missing');
-    assert.ok(html.includes('choco install ct'), 'Chocolatey command missing');
+    assert.ok(html.includes('ct-v0.2.0'), 'Current release link missing');
+    assert.ok(html.includes('JPEG-LS Lossless') && html.includes('JPEG 2000 Lossless'), 'Missing import formats');
+    assert.ok(html.includes('scoop install ct'), 'Scoop command missing');
+    assert.ok(html.includes('scan notice'), 'Chocolatey review notice missing');
+    assert.ok(!html.includes('choco install ct --version=0.1.1'), 'Stale install advice');
     assert.ok(html.includes(sample), 'SEG sample link missing');
     const phantom = await download(site + 'phantom.i16');
     assert.ok(phantom.equals(expected), 'Published phantom differs from the tested volume');

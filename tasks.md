@@ -1,5 +1,33 @@
 # CT Rust feature assessment
 
+## Release 0.2.0
+
+- [ ] Verify the seven Rust packages and publish the five target archives,
+  Debian packages, checksums, Homebrew formula, Scoop manifest and
+  Chocolatey package on GitHub. Deploy the updated Pages site.
+- [ ] Confirm the Homebrew install on Apple Silicon and Intel. Publish
+  `ct-rust/scoop-bucket` and test the Windows x64 manifest.
+- [ ] Obtain rights to the [existing `ct` crate name](https://docs.rs/ct/0.1.0/ct/)
+  or agree on an alternative before publishing the wrapper to crates.io.
+- [ ] Configure a persistent CT signing key for the APT feed. Keep
+  the disposable test key confined to installation tests.
+
+## Lossless compressed CT
+
+- [x] Build a synthetic cross-codec corpus of signed and unsigned 12–16 bit
+  ramps, extrema and repeated values. Compare each decoded sample with the
+  input before enabling a new transfer syntax.
+- [x] Evaluate [JPEG-LS Lossless .80](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/sect_A.4.3.html)
+  and [JPEG 2000 Lossless .90](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/sect_A.4.4.html).
+  Use `j2k-jpegls` for its preallocation limit and `pure_jpeg2k` for its
+  reversible-only mode and expected layout. Use independent Rust encoders
+  from `pure_jpegls` and `j2k-native` in tests. Disable native, parallel,
+  legacy and SIMD options.
+- [x] Exercise classic and Enhanced CT with real frame boundaries, byte
+  padding, offset tables, sign extension, HU scaling, series discovery and
+  SEG references. Reject damaged, inconsistent or lossy streams without
+  creating an output file.
+
 ## Documentation
 
 - [x] Publish the [SvelteKit viewer](https://ct-rust.github.io/) from
@@ -10,6 +38,15 @@
   Check the canvas, slice controls, overlay and matching CLI output.
 
 ## Windows distribution
+
+- [x] Reproduce Chocolatey v0.1.1 and [verify the public feed](https://github.com/ct-rust/ct-rust/actions/runs/53310382411/job/165095981234)
+  against the submitted archive and the Windows ZIP without running it.
+- [ ] Investigate the [v0.1.1 scan note](https://community.chocolatey.org/packages/ct/0.1.1#virus).
+  Record the exact findings for both hashes and request vendor review if
+  warranted. Follow the [moderation checklist](packaging/README.md#review-a-chocolatey-scan)
+  before recommending installation or submitting a new community package.
+- [ ] Track [WinGet review](https://github.com/microsoft/winget-pkgs/pull/525948)
+  and submit the verified version update after the initial listing is resolved.
 
 - [x] Build Chocolatey `ct` and WinGet `ct-rust.ct` from the same verified
   Windows x64 release ZIP. Keep the tagged assets unchanged.
@@ -216,12 +253,10 @@ large the selected region was or what intensities it contained.
   frames to the source grid and test the final partial byte. Inspect masks
   with `ct window --mask` in all planes and preview a synthetic threshold
   overlay in the documentation viewer.
-- [ ] Before adding more codecs, expand the independent corpus with
-  JPEG-LS and JPEG 2000 fixtures. Assess [pure_jpegls](https://docs.rs/pure_jpegls/latest/jpegls/)
-  and [j2k-native](https://docs.rs/j2k-native/latest/j2k_native/) for exact
-  12–16 bit samples, bounded memory, fragment handling and portability.
-  Neither crate is in the local cache. Defer enabling either syntax until
-  a Rust decoder passes the corpus. Do not add a native codec fallback.
+- [x] Add an [independent Rust corpus](ct-cli/tests/support/lossless.rs)
+  with JPEG-LS restart markers, JPEG 2000 tiles and packet markers, and
+  two-byte fragments. Check signed and unsigned 12–16 bit data and a
+  512 × 512 slice covering every 16-bit pattern. Keep native codecs disabled.
 - [ ] Check exported SEG in an independent viewer with the referenced
   images. Keep network archive access and diagnostic automation outside
   this local research toolkit.

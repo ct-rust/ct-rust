@@ -2,8 +2,11 @@
 
 The workspace version in Cargo.toml determines the tag, artifact names and
 manifest URLs. Update the version and all sibling dependency constraints
-together. Run `cargo xtask ci` and `cargo package --workspace --exclude xtask --locked` first.
-The private `xtask` crate is excluded from publication.
+together. Run `cargo xtask ci` and `cargo xtask package crates` first.
+The private `xtask` crate is excluded from publication. The second command
+builds a temporary workspace from all seven normalized `.crate` archives
+with local patches for sibling dependencies and checks that it compiles.
+This avoids depending on the crates.io name owners for verification.
 
 ## Cargo
 
@@ -41,7 +44,7 @@ when runnable and creates the archives. For cross compilation, build with
 
 Rust creates both Debian archives and a Chocolatey package embedding
 `tools/ct.exe` for automatic shimming. Collect all outputs under a clean
-`target/dist/`, run `cargo xtask package manifests`, then
+`target/dist/`, run `cargo xtask package crates`, `cargo xtask package manifests`, then
 `cargo xtask test-packages`. These steps generate and check SHA256SUMS,
 the formula and the Scoop manifest, and compare the packaged binaries.
 Regenerate the manifests whenever an archive changes.
@@ -132,7 +135,8 @@ SHA-256 and compares the embedded executable with the released Windows ZIP.
 It never runs the downloaded executable. A matching hash establishes file
 identity. It cannot establish whether the executable is safe.
 
-The [v0.1.1 feed check](https://github.com/ct-rust/ct-rust/actions/runs/53310382411/job/165095981234)
+Chocolatey [classified the v0.1.1 warning as a note](https://github.com/ct-rust/ct-rust/actions/runs/53310751072/job/165097166965)
+that permits approval. The [v0.1.1 feed check](https://github.com/ct-rust/ct-rust/actions/runs/53310382411/job/165095981234)
 reproduced the archive hash above. Both the package and ZIP contain
 `ct.exe` with SHA-256 `c0406963493fc10566f229cbb846934bcf131f76ba4a804ad1003e48c0e59658`.
 Check the [package report](https://www.virustotal.com/gui/file/f3a0619d10f3f892c8b3664bd88c0cf50ed61cca591f212aa200917ce9474a6b/detection)

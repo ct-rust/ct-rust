@@ -100,7 +100,7 @@ Keep outputs outside it.
 | --- | --- |
 | Object | DICOM Part 10, classic CT Image Storage or Enhanced CT Image Storage, matching file and dataset SOP UIDs |
 | Native pixels | Implicit or Explicit VR Little Endian, OW pixel data |
-| Compressed pixels | RLE Lossless with one fragment per frame, or JPEG Lossless Process 14 (.57 or .70) with one or more fragments per frame |
+| Compressed pixels | RLE Lossless (one fragment per frame), JPEG Lossless Process 14 (.57 or .70), JPEG-LS Lossless (.80) or JPEG 2000 Lossless (.90) |
 | Samples | Single-energy, biped MONOCHROME2, 16 bits allocated, 12–16 stored, signed or unsigned |
 | Geometry | One study, series and frame of reference, unique instances and frames, uniform orientation and pixel spacing, regular positions including linear gantry tilt |
 | Calibration | Slope and intercept for every frame. Enhanced CT requires HU. Classic CT may imply HU under the [CT Image Module](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.8.2.html). |
@@ -112,7 +112,17 @@ in a NIfTI RAS sform in millimetres. A single slice requires positive Slice
 Thickness. Import does not interpolate. Verify expected coverage separately
 because a regular subset can still omit slices.
 
-The reader streams JPEG fragments directly into the decoder. It accepts an
+The reader streams Process 14 fragments directly into the decoder.
+For [JPEG-LS](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/sect_A.4.3.html)
+and [JPEG 2000](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/sect_A.4.4.html),
+it borrows a single fragment or joins fragments for one frame at a time.
+Each of these frames may contain at most 64 MiB of encoded data and
+16,777,216 samples. The codestream must match the DICOM dimensions and
+stored precision. JPEG-LS requires one scan and zero error tolerance.
+JPEG 2000 requires a raw Part 1 codestream with a reversible wavelet,
+no quantization and matching signedness.
+
+All three JPEG families support multiple fragments per frame. The reader accepts an
 empty Basic Offset Table or checks the supplied offsets against the decoded
 frame boundaries. An Extended Offset Table requires a matching lengths
 table, an empty Basic Offset Table and exactly one fragment per frame.
@@ -122,7 +132,8 @@ and [Image Pixel Module](https://dicom.nema.org/medical/dicom/current/output/cht
 
 The parser supports defined and undefined sequence and item lengths. Limits
 include 320 MiB per file, 32,767 slices and 134,217,728 voxels. Unsupported
-inputs include JPEG-LS, JPEG 2000, big endian,
+inputs include near-lossless JPEG-LS, lossy transfer syntaxes, JP2
+containers, HTJ2K, big endian,
 pixel padding, modality LUTs, localizers, concatenations and irregular
 stacks. The parser checks fields used during conversion. It cannot certify
 DICOM conformance.

@@ -13,11 +13,11 @@ keywords = ["ct", "nifti", "tomography"]
 workspace = true
 
 [dependencies]
-ct-core = { version = "0.1.1", path = "../ct-core" }
-ct-dicom = { version = "0.1.1", path = "../ct-dicom", features = ["fake"] }
-ct-fake = { version = "0.1.1", path = "../ct-fake" }
-ct-nifti = { version = "0.1.1", path = "../ct-nifti" }
-ct-process = { version = "0.1.1", path = "../ct-process" }
+ct-core = { version = "0.2.0", path = "../ct-core" }
+ct-dicom = { version = "0.2.0", path = "../ct-dicom", features = ["fake"] }
+ct-fake = { version = "0.2.0", path = "../ct-fake" }
+ct-nifti = { version = "0.2.0", path = "../ct-nifti" }
+ct-process = { version = "0.2.0", path = "../ct-process" }
 clap = { version = "4.6", features = ["derive", "string"] }
 png = "0.18"
 tempfile = "3"
@@ -26,4 +26,6 @@ serde_json = "1"
 [dev-dependencies]
 dicom-object = { version = "0.10.1", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+j2k-native = { version = "0.15.1", default-features = false }
+pure_jpegls = { version = "4.1.0", default-features = false, features = ["encode"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }

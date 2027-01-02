@@ -16,9 +16,11 @@ workspace = true
 fake = ["dep:ct-fake"]
 
 [dependencies]
-ct-core = { version = "0.1.1", path = "../ct-core" }
-ct-fake = { version = "0.1.1", path = "../ct-fake", optional = true }
+ct-core = { version = "0.2.0", path = "../ct-core" }
+ct-fake = { version = "0.2.0", path = "../ct-fake", optional = true }
 jpeg-decoder = { version = "0.3.2", default-features = false }
+j2k-jpegls = { version = "0.15.1", default-features = false }
+pure_jpeg2k = { version = "4.1.0", default-features = false }
 getrandom = "0.4"
 tempfile = "3"
 time = "0.3"

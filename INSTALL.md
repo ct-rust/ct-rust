@@ -1,7 +1,7 @@
 # Install CT Rust
 
 The [existing ct crate](https://docs.rs/ct/0.1.0/ct/) is a different project.
-Use Homebrew, [Chocolatey](#chocolatey) or the checkout command for CT Rust.
+Use Homebrew or the checkout command for CT Rust.
 
 ## From the checkout
 
@@ -42,17 +42,11 @@ Starting with v0.1.1, `ct fake` prints help and leaves any existing
 
 ## Chocolatey
 
-On Windows x64, use an elevated PowerShell session. The community feed
-[serves v0.1.1 by version](https://github.com/ct-rust/ct-rust/actions/runs/53304705957/job/165078190825)
-while the default listing is under review.
-
-```powershell
-choco install ct --version=0.1.1 --source https://community.chocolatey.org/api/v2/
-ct --version
-ct fake
-```
-
-If you use an offline feed, see [Local Windows package](#local-windows-package).
+[Chocolatey v0.1.1](https://community.chocolatey.org/packages/ct/0.1.1#virus)
+has an automated scan notice. Defer installing that version while the
+[reports are reviewed](packaging/README.md#review-a-chocolatey-scan).
+The public package contains the same `ct.exe` as the v0.1.1 release ZIP.
+The hash comparison alone cannot determine whether the detection is valid.
 
 ## Package channels
 
@@ -63,37 +57,37 @@ Check each channel's prerequisites before installing.
 | Cargo | Obtain the registry names and release the seven crates under unused versions | `cargo install ct` |
 | Homebrew | [Public CT tap](https://github.com/ct-rust/homebrew-tap) | `brew install ct-rust/tap/ct` |
 | WinGet | Windows x64, after [the submission](https://github.com/microsoft/winget-pkgs/pull/525948) reaches the community catalog | `winget install --id ct-rust.ct --exact` |
-| Chocolatey | Windows x64, use the [versioned command](#chocolatey) until default listing approval | `choco install ct` |
-| Scoop | After the bucket is published, run `scoop bucket add ct-rust https://github.com/ct-rust/scoop-bucket` | `scoop install ct` |
+| Chocolatey | Windows x64, pending [scan review and listing](#chocolatey) | `choco install ct` |
+| Scoop | Add the CT bucket with `scoop bucket add ct-rust https://github.com/ct-rust/scoop-bucket` | `scoop install ct` |
 | Debian and Ubuntu | Add a signed source as described below | `sudo apt install ct` |
 
 The project's binaries target Intel and Apple Silicon Macs, amd64 and arm64 Linux,
 and x64 Windows. See [packaging](packaging/README.md) to build these files.
 
 On Windows, check for the required version in the public source before
-installing. If the listing is pending, use the [local package](#local-windows-package).
+installing. The release ZIP and the local package contain the same executable.
 
 ```powershell
-winget show --id ct-rust.ct --exact --source winget --version 0.1.1
-choco search ct --exact --version=0.1.1 --source https://community.chocolatey.org/api/v2/
+winget show --id ct-rust.ct --exact --source winget --version 0.2.0
+choco search ct --exact --version=0.2.0 --source https://community.chocolatey.org/api/v2/
 ```
 
 ### Local Windows package
 
-For Windows x64, download [ct.0.1.1.nupkg](https://github.com/ct-rust/ct-rust/releases/download/ct-v0.1.1/ct.0.1.1.nupkg)
-and [SHA256SUMS](https://github.com/ct-rust/ct-rust/releases/download/ct-v0.1.1/SHA256SUMS)
+For Windows x64, download [ct.0.2.0.nupkg](https://github.com/ct-rust/ct-rust/releases/download/ct-v0.2.0/ct.0.2.0.nupkg)
+and [SHA256SUMS](https://github.com/ct-rust/ct-rust/releases/download/ct-v0.2.0/SHA256SUMS)
 to an empty folder. In an elevated PowerShell session in that folder,
-compare the hash with the `ct.0.1.1.nupkg` entry before installing.
+compare the hash with the `ct.0.2.0.nupkg` entry before installing.
 
 ```powershell
-Get-FileHash .\ct.0.1.1.nupkg -Algorithm SHA256
-Select-String -SimpleMatch 'ct.0.1.1.nupkg' .\SHA256SUMS
+Get-FileHash .\ct.0.2.0.nupkg -Algorithm SHA256
+Select-String -SimpleMatch 'ct.0.2.0.nupkg' .\SHA256SUMS
 ```
 
 If the hashes match, use that folder as a one-time Chocolatey source.
 
 ```powershell
-choco install ct --version=0.1.1 --source "$PWD"
+choco install ct --version=0.2.0 --source "$PWD"
 ct --version
 ct fake
 ```
@@ -102,7 +96,7 @@ ct fake
 
 For a single downloaded package, verify its checksum against the release's
 `SHA256SUMS` (v0.1.0 used a separate `SHA256SUMS.deb`) and use
-`sudo apt install ./ct_0.1.1_amd64.deb` or the arm64 equivalent.
+`sudo apt install ./ct_0.2.0_amd64.deb` or the arm64 equivalent.
 
 For updates through APT, first obtain the repository URL and signing key
 fingerprint from the maintainer through a trusted channel. Set `CT_APT_URL`

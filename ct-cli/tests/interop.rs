@@ -1,6 +1,8 @@
 //! Independent fixtures and byte-level checks for the installed command's file formats.
 #[path = "support/dicom.rs"]
 mod dicom;
+#[path = "support/lossless.rs"]
+mod lossless;
 use dicom::{Input::*, Syntax::*, Table, encoded, fixture};
 use dicom_object::{InMemDicomObject, Tag};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};

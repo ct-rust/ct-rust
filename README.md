@@ -10,12 +10,8 @@ on macOS or Linux.
 brew install ct-rust/tap/ct
 ```
 
-On Windows x64, [install with Chocolatey](INSTALL.md#chocolatey) in an
-elevated PowerShell session.
-
-```powershell
-choco install ct --version=0.1.1 --source https://community.chocolatey.org/api/v2/
-```
+See the [Windows installation notes](INSTALL.md#chocolatey) for the
+Chocolatey v0.1.1 scan notice and current package availability.
 
 To build from a checkout instead, run `cargo install --locked --path ct`
 from the workspace root with Rust 1.99 or later.
@@ -140,8 +136,9 @@ ct resample region.nii.gz labels.nii.gz --spacing 1 --labels
 
 Supply a file or a directory containing one classic or Enhanced CT series.
 The [DICOM importer](ct-dicom/README.md) accepts native little-endian,
-RLE Lossless and selected JPEG Lossless inputs, including JPEG frames split
-across multiple fragments. It orders slices by position,
+RLE Lossless and JPEG Lossless Process 14. Version 0.2.0 adds JPEG-LS
+Lossless (.80) and JPEG 2000 Lossless (.90). All three JPEG families
+support frames split across fragments. The importer orders slices by position,
 rescales each frame to HU and records the scanner transform, including tilt.
 
 The example cutoff is illustrative. Verify that the mask belongs to the
