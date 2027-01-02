@@ -53,7 +53,22 @@ pub fn control(arch: &str) -> Result<String> {
 
 fn tarball(files: &[(&str, &[u8], u32)]) -> Result<Vec<u8>> {
     let mut tar = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::default()));
+    let mut directories = std::collections::BTreeSet::new();
     for &(name, bytes, mode) in files {
+        // dpkg unpacks entries in order and needs explicit parent directories.
+        for (end, _) in name.match_indices('/') {
+            let dir = &name[..=end];
+            if directories.insert(dir) {
+                let mut h = tar::Header::new_ustar();
+                h.set_entry_type(tar::EntryType::Directory);
+                h.set_size(0);
+                h.set_mode(0o755);
+                h.set_uid(0);
+                h.set_gid(0);
+                h.set_mtime(0);
+                tar.append_data(&mut h, dir, std::io::empty())?;
+            }
+        }
         let mut h = tar::Header::new_ustar();
         h.set_size(bytes.len() as u64);
         h.set_mode(mode);
@@ -148,6 +163,35 @@ pub fn build(key: &str) -> Result<()> {
             fs::write(dir.join(deb_name(arch)), deb(arch, &binary)?)?;
         }
     }
+    Ok(())
+}
+/// Repackage published Linux binaries without recompiling or changing them.
+pub fn debs_from_release() -> Result<()> {
+    let dir = Path::new(DIST);
+    let sums = fs::read_to_string(dir.join("SHA256SUMS"))?;
+    let mut packages = Vec::new();
+    for (arch, target) in [
+        ("amd64", "x86_64-unknown-linux-musl"),
+        ("arm64", "aarch64-unknown-linux-musl"),
+    ] {
+        let name = archive(target);
+        let bytes = fs::read(dir.join(&name))?;
+        let line = format!("{}  {name}", digest(&bytes));
+        ensure!(
+            sums.lines().any(|s| s == line),
+            "checksum mismatch for {name}"
+        );
+        let binary = untar(&bytes, "ct", 0o755)?;
+        let package = deb(arch, &binary)?;
+        ensure!(check_deb(&package, arch)? == binary);
+        packages.push((deb_name(arch), package));
+    }
+    let mut checksums = String::new();
+    for (name, bytes) in packages {
+        checksums.push_str(&format!("{}  {name}\n", digest(&bytes)));
+        fs::write(dir.join(name), bytes)?;
+    }
+    fs::write(dir.join("SHA256SUMS.deb"), checksums)?;
     Ok(())
 }
 fn sums(dir: &Path) -> Result<String> {
@@ -333,6 +377,22 @@ pub fn check_deb(bytes: &[u8], arch: &str) -> Result<Vec<u8>> {
     let fields = untar(&read("control.tar.gz")?, "control", 0o644)?;
     ensure!(fields == control(arch)?.as_bytes());
     let data = read("data.tar.gz")?;
+    let mut seen = std::collections::BTreeSet::new();
+    for entry in tar::Archive::new(GzDecoder::new(&data[..])).entries()? {
+        let entry = entry?;
+        let path = entry.path()?.into_owned();
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            ensure!(
+                seen.contains(parent),
+                "missing Debian directory {}",
+                parent.display()
+            );
+        }
+        if entry.header().entry_type().is_dir() {
+            ensure!(entry.header().mode()? == 0o755);
+            ensure!(seen.insert(path), "duplicate Debian directory");
+        }
+    }
     ensure!(untar(&data, "usr/share/doc/ct/copyright", 0o644)? == LICENSE);
     untar(&data, "usr/bin/ct", 0o755)
 }

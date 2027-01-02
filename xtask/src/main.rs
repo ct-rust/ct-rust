@@ -59,6 +59,7 @@ fn main() -> Result<()> {
         #[cfg(feature = "apt-test")]
         ["test-apt", "--sign-only"] => apt::test(false),
         ["package", "manifests"] => package::manifests(),
+        ["package", "debs"] => package::debs_from_release(),
         ["homebrew-local"] => package::homebrew_local(),
         ["publish-tap"] => package::publish_tap(),
         ["package", key] => package::build(key),

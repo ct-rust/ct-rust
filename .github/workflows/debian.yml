@@ -1,0 +1,41 @@
+name: Verify Debian packages from published binaries
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published CT tag matching the workspace version
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  install:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: stable
+      - name: Verify published Linux archives and build Debian packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CT_RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          gh release download "$CT_RELEASE_TAG" -D target/dist -p SHA256SUMS -p '*-unknown-linux-musl.tar.gz'
+          cargo xtask package debs
+      - name: Install through signed APT in an isolated Debian container
+        run: |
+          docker pull docker.io/library/debian:bookworm-slim
+          CONTAINER_ENGINE=docker cargo test-apt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: debian-${{ matrix.os }}
+          path: |
+            target/dist/*.deb
+            target/dist/SHA256SUMS.deb
+          if-no-files-found: error
