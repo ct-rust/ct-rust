@@ -290,13 +290,33 @@ that a NIfTI mask belongs to a specific person or study.
 
 ### Reader compatibility
 
-Verify SEG files in the intended reader before relying on the mask.
-SimpleITK 2.6.0 with GDCM read both 32 × 32 × 3 test masks correctly.
-On a 5 × 3 × 3 mask, it returned zero for the last five selected voxels.
-The bytes in the file matched NumPy's little-endian packed mask, including
-those five bits. The writer follows the [native multi-frame packing rule](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/chapter_8.html)
-and keeps the frames contiguous. The independent Rust reader in
-`cargo test -p ct-cli --test interop classic_and_enhanced_encodings` recovers
-all 37 selected bits, including the final five. The `import-seg` round trip
-also recovers all 37. The tests verify PNG overlays on the first and last slices.
-The discrepancy with SimpleITK remains open.
+Test the [synthetic CT and SEG sample](https://github.com/ct-rust/ct-rust/raw/refs/heads/main/ct-cli/tests/fixtures/seg-45.zip)
+in the intended reader. Unpack the ZIP, load the images in `study/CT`, then
+load `mask.dcm` with those images. Expect 12, 12 and 13 selected voxels in
+source slice order. All five voxels in the last row of the last slice are
+selected. The ZIP includes `mask.nii` for comparison and a text grid in
+`README.txt`. Run these commands from the extracted folder.
+
+```sh
+ct segments mask.dcm --json
+ct import-seg study/DICOMDIR mask.dcm restored.nii
+ct compare mask.nii restored.nii --json
+```
+
+Expect `foreground_voxels` of 37, `difference` of 0 and `dice` of 1.
+An earlier 5 × 3 × 3 fixture returned only 32 selected voxels in SimpleITK
+2.6.0 with GDCM. Both 32 × 32 × 3 fixtures read correctly.
+
+[SimpleITK 2.6.0 selects ITK 5.4.8 by default](https://github.com/SimpleITK/SimpleITK/blob/v2.6.0/SuperBuild/External_ITK.cmake#L71-L74).
+Its [single-bit decoder](https://github.com/InsightSoftwareConsortium/ITK/blob/v5.4.8/Modules/IO/GDCM/src/itkGDCMImageIO.cxx#L368-L387)
+processes only complete bytes. For 45 voxels that decodes 40 and leaves
+the last five undecoded. [ITK change 6639](https://github.com/InsightSoftwareConsortium/ITK/pull/6639)
+handles the partial byte. Check the actual reader build with the sample
+because the ITK version can vary.
+
+CT follows the [native multi-frame packing rule](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/chapter_8.html).
+Frames share bytes, and only the complete Pixel Data field receives padding.
+The [Rust tests](../ct-cli/tests/interop.rs) check the encoded bits through
+an independent DICOM reader for all 16 possible remainders modulo 16.
+They also set the unused bits to one and verify that the restored mask
+and foreground count stay unchanged.

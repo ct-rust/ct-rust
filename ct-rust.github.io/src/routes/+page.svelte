@@ -115,6 +115,7 @@ ct window scan.nii.gz changes.png --mask changes.nii.gz --slice 20</code></pre>
       <p>For other studies, replace <code>study/DICOMDIR</code> with an index or a folder of CT files. Add <code>--recursive</code> for nested folders. Keep outputs outside the input directory.</p>
       <p>For multiple series, add a unique <code>--series-number</code> from the listing to the import and both SEG commands. For repeated or missing numbers, use <code>--series-from study/member.dcm</code>. SEG retains identifying UIDs.</p>
       <p>Use <code>--add-mask</code> for additional masks from the same algorithm. List their numbers with <code>ct segments</code> and import one with <code>--segment-number</code>. Use <code>--labels</code> when resampling masks.</p>
+      <p><a href={repo+'/raw/refs/heads/main/ct-cli/tests/fixtures/seg-45.zip'}>Download a synthetic CT and SEG sample (ZIP)</a> to check another reader. Expect 37 selected voxels, including all five in the final row.</p>
       <p><a href={repo+'/tree/main/ct-dicom'}>Check supported inputs ↗</a></p>
     </div>
     <pre><code><span># Generate and import a synthetic study</span>

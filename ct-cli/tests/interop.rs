@@ -356,6 +356,123 @@ fn region_filter_preserves_the_grid_through_seg_and_measurement() {
 }
 
 #[test]
+fn downloadable_seg_sample_matches_the_source_and_reference_mask() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let data = include_bytes!("fixtures/seg-45.zip");
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(data)).unwrap();
+    let files = [
+        "README.txt",
+        "study/DICOMDIR",
+        "study/CT/IM000001",
+        "study/CT/IM000002",
+        "study/CT/IM000003",
+        "scan.nii",
+        "mask.nii",
+        "mask.dcm",
+    ];
+    assert_eq!(archive.len(), files.len());
+    fs::create_dir_all(root.join("study/CT")).unwrap();
+    for name in files {
+        let mut entry = archive.by_name(name).unwrap();
+        let mut out = fs::File::create_new(root.join(name)).unwrap();
+        std::io::copy(&mut entry, &mut out).unwrap();
+    }
+    for name in [
+        "study/CT/IM000001",
+        "study/CT/IM000002",
+        "study/CT/IM000003",
+        "mask.dcm",
+    ] {
+        let obj = dicom_object::open_file(root.join(name)).unwrap();
+        assert_eq!(value(&obj, Tag(8, 0x1c)), "YES");
+    }
+    let scan = ct_dicom::read(root.join("study/DICOMDIR")).unwrap();
+    assert_eq!(scan.shape(), [5, 3, 3]);
+    assert_eq!(
+        scan.voxels(),
+        ct_fake::phantom([5, 3, 3], 0).unwrap().voxels()
+    );
+    assert_eq!(
+        scan.voxels(),
+        ct_nifti::read(root.join("scan.nii")).unwrap().voxels()
+    );
+    let expected = ct_nifti::read(root.join("mask.nii")).unwrap();
+    assert_eq!(expected.shape(), scan.shape());
+    assert_eq!(expected.geometry, scan.geometry);
+    let counts: Vec<_> = expected
+        .voxels()
+        .as_chunks::<15>()
+        .0
+        .iter()
+        .map(|slice| slice.iter().filter(|&&v| v == 1.).count())
+        .collect();
+    assert_eq!(counts, [12, 12, 13]);
+    assert_eq!(&expected.voxels()[40..], &[1.; 5]);
+    for (&sample, &label) in scan.voxels().iter().zip(expected.voxels()) {
+        assert_eq!(label, f32::from(sample >= -997.));
+    }
+    let info: serde_json::Value =
+        serde_json::from_slice(&run(root, &["segments", "mask.dcm", "--json"])).unwrap();
+    assert_eq!(info[0]["foreground_voxels"], 37);
+    run(
+        root,
+        &["import-seg", "study/DICOMDIR", "mask.dcm", "restored.nii"],
+    );
+    let compared: serde_json::Value = serde_json::from_slice(&run(
+        root,
+        &["compare", "mask.nii", "restored.nii", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(compared["difference"], 0);
+    assert_eq!(compared["dice"], 1.);
+}
+
+#[test]
+fn seg_keeps_every_partial_byte_and_ignores_final_padding() {
+    // Nine rows per volume makes 9 * width cover every remainder modulo 16.
+    // Leave the first byte clear and select every subsequent voxel, including
+    // the last one. Width 5 reproduces the 37-of-45 reader regression.
+    for width in 1..=16u16 {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("source.dcm");
+        let seg = tmp.path().join("mask.dcm");
+        fs::write(&source, fixture(Explicit, Enhanced, [width, 3])).unwrap();
+        let mut mask = ct_dicom::read(&source).unwrap();
+        let total = 9 * usize::from(width);
+        let expected: Vec<bool> = (0..total).map(|i| i >= 8).collect();
+        mask.voxels_mut().fill(1.);
+        mask.voxels_mut()[..8].fill(0.);
+        ct_dicom::write_seg(&source, &mask, &seg, "test mask").unwrap();
+        check_seg(&seg, &expected, true);
+
+        let check_import = || {
+            let counts = ct_dicom::list_segments(&seg).unwrap();
+            assert_eq!(counts.len(), 1);
+            assert_eq!(counts[0].frames, 3);
+            assert_eq!(counts[0].foreground_voxels, total - 8, "width {width}");
+            let restored = ct_dicom::read_seg(&source, &seg).unwrap();
+            assert_eq!(restored.shape(), mask.shape());
+            assert_eq!(restored.geometry, mask.geometry);
+            assert_eq!(restored.voxels(), mask.voxels(), "width {width}");
+        };
+        check_import();
+
+        // Pixel Data is the writer's last field. Set all unused bits in the
+        // last word, including a whole padding byte when present.
+        if !total.is_multiple_of(16) {
+            let mut file = fs::read(&seg).unwrap();
+            let start = file.len() - total.div_ceil(16) * 2;
+            for bit in total..total.next_multiple_of(16) {
+                file[start + bit / 8] |= 1 << (bit % 8);
+            }
+            fs::write(&seg, file).unwrap();
+            check_import();
+        }
+    }
+}
+
+#[test]
 fn seg_recovers_partial_byte_and_overlays_the_last_plane() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

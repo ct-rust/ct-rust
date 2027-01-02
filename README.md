@@ -93,6 +93,14 @@ zero means the masks agree at every voxel. The optional difference mask
 selects voxels present in exactly one input. Verify the source of each
 mask separately, especially when spatial transforms are missing.
 
+## Check a DICOM SEG reader
+
+[Download the synthetic CT and SEG example](https://github.com/ct-rust/ct-rust/raw/refs/heads/main/ct-cli/tests/fixtures/seg-45.zip)
+and unzip it. Open the three images in `study/CT` and the matching `mask.dcm`.
+The mask should contain 37 selected voxels, including all five in the last
+row of the last slice. See the [reader check](spec/index.md#reader-compatibility)
+for the expected counts and a comparison with the included NIfTI mask.
+
 ## Import a CT series
 
 For a directory containing several DICOM series, start with

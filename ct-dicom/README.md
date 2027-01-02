@@ -190,3 +190,11 @@ metadata budget. `SeriesReader` also supports `write_segments` and
 numeric order. Import verifies all frames against the source CT, including
 unselected segments. `read_seg` requires a single segment. Use
 `read_segment` to select a Segment Number in a file containing several.
+
+### Check a reader's final partial byte
+
+The [synthetic example ZIP](https://github.com/ct-rust/ct-rust/raw/refs/heads/main/ct-cli/tests/fixtures/seg-45.zip)
+contains a 5 × 3 × 3 CT series, DICOMDIR, binary SEG and NIfTI reference
+files. Check for 37 foreground voxels and a fully selected final row.
+See [reader compatibility](https://github.com/ct-rust/ct-rust/blob/main/spec/index.md#reader-compatibility)
+for the comparison procedure and the upstream ITK fix.
