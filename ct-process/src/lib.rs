@@ -42,11 +42,27 @@ pub fn normalize(volume: &mut Volume) -> Result<(), Error> {
 
 /// Set values at or above the cutoff to one, all others to zero.
 pub fn threshold(volume: &mut Volume, cutoff: f32) -> Result<(), Error> {
-    if !cutoff.is_finite() || !volume.voxels().iter().all(|v| v.is_finite()) {
+    threshold_range(volume, cutoff, f32::MAX)
+}
+
+/// Select finite intensities in the inclusive interval `[lower, upper]`.
+/// Invalid bounds or nonfinite samples leave the volume unchanged.
+pub fn threshold_range(volume: &mut Volume, lower: f32, upper: f32) -> Result<(), Error> {
+    if !lower.is_finite() || !upper.is_finite() {
+        return Err(Error::NonFinite);
+    }
+    if upper < lower {
+        return Err(Error::InvalidThresholdRange);
+    }
+    if !volume.voxels().iter().all(|v| v.is_finite()) {
         return Err(Error::NonFinite);
     }
     for value in volume.voxels_mut() {
-        *value = if *value >= cutoff { 1. } else { 0. };
+        *value = if (lower..=upper).contains(value) {
+            1.
+        } else {
+            0.
+        };
     }
     Ok(())
 }
@@ -66,9 +82,13 @@ pub fn window(volume: &Volume, z: usize, center: f32, width: f32) -> Result<Vec<
 }
 
 mod view;
-pub use view::{Plane, Projection, window_slab};
+pub use view::{Plane, Projection, window_overlay, window_slab};
 mod measure;
 pub use measure::{Measurement, measure};
+mod compare;
+pub use compare::{MaskComparison, compare_and_diff, compare_masks};
+mod islands;
+pub use islands::{IslandSelection, filter_islands};
 
 #[cfg(test)]
 mod tests {
@@ -100,6 +120,24 @@ mod tests {
     }
 
     #[test]
+    fn inclusive_range_validates_before_writing() {
+        let mut image = Volume::new([5, 1, 1], vec![-3., -2., -1., 0., 1.]).unwrap();
+        for (low, high, error) in [
+            (0., -1., Error::InvalidThresholdRange),
+            (0., f32::INFINITY, Error::NonFinite),
+            (f32::NAN, 2., Error::NonFinite),
+        ] {
+            assert_eq!(threshold_range(&mut image, low, high), Err(error));
+            assert_eq!(image.voxels(), &[-3., -2., -1., 0., 1.]);
+        }
+        let mut exact = image.clone();
+        threshold_range(&mut exact, -1., -1.).unwrap();
+        assert_eq!(exact.voxels(), &[0., 0., 1., 0., 0.]);
+        threshold_range(&mut image, -2., 0.).unwrap();
+        assert_eq!(image.voxels(), &[0., 1., 1., 1., 0.]);
+    }
+
+    #[test]
     fn invalid_data_is_never_partially_changed() {
         let mut v = Volume::new([2, 1, 1], vec![3., f32::INFINITY]).unwrap();
         assert_eq!(normalize(&mut v), Err(Error::NonFinite));
@@ -110,3 +148,6 @@ mod tests {
 
 mod resample;
 pub use resample::{Interpolation, resample_ras};
+mod geometry;
+mod region;
+pub use region::{Region, crop, locate, uncrop_mask};

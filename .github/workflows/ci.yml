@@ -14,19 +14,7 @@ jobs:
         with:
           toolchain: stable
           components: rustfmt, clippy
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --locked --workspace
-      - run: cargo check --locked -p ct --no-default-features
-      - run: cargo run --locked -p ct -- fake --help
-      - run: cargo run --locked -p ct-fake --example preview
-      - run: git diff --exit-code -- ct-rust.github.io/static/phantom.i16
-      - run: cargo check --locked -p ct --no-default-features --features dicom
-      - name: Verify DICOM import, NIfTI geometry and mask measurements
+      - run: cargo xtask ci
+      - name: Test APT signing with an in-memory test key
         if: runner.os == 'Linux'
-        run: |
-          python3 -m venv target/nibabel
-          target/nibabel/bin/pip install nibabel scipy pydicom SimpleITK
-          sudo apt-get update && sudo apt-get install -y dcm2niix
-          target/nibabel/bin/python bin/test-nibabel
-          target/nibabel/bin/python bin/test-dicom --gdcm --pydicom --dcm2niix
+        run: cargo test --locked -p xtask --features apt-test

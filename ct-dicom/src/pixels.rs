@@ -1,19 +1,117 @@
-//! Native pixels or one encapsulated fragment per frame.
+//! Decode native and encapsulated pixels in the original DICOM frame order.
 use crate::{
     Error, Result,
     dataset::{Dataset, Syntax},
 };
 use jpeg_decoder::{CodingProcess, Decoder, PixelFormat};
+use std::io::{self, Read};
+
+/// Feed only Item values to the JPEG decoder. The wire offset also counts
+/// the eight-byte Item headers, as required by DICOM PS3.5 A.4.
+struct Fragments<'a> {
+    items: &'a [&'a [u8]],
+    unread: &'a [u8],
+    offset: u64,
+}
+
+impl<'a> Fragments<'a> {
+    fn take_item(&mut self) -> Option<&'a [u8]> {
+        let item = *self.items.split_off_first()?;
+        self.offset += 8 + item.len() as u64;
+        Some(item)
+    }
+}
+
+impl Read for Fragments<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.unread.is_empty() && !buf.is_empty() {
+            self.unread = self.take_item().unwrap_or_default();
+        }
+        self.unread.read(buf)
+    }
+}
+
+enum Source<'a> {
+    Native(std::slice::ChunksExact<'a, u8>),
+    Encapsulated {
+        syntax: Syntax,
+        stream: Fragments<'a>,
+        offsets: Vec<u64>,
+        lengths: Vec<u64>,
+    },
+}
+
+impl<'a> Source<'a> {
+    fn new(d: &'a Dataset<'a>, syntax: Syntax, size: usize, count: usize) -> Result<Self> {
+        let extended = d.has(0x7fe00001) || d.has(0x7fe00002);
+        if matches!(syntax, Syntax::Implicit | Syntax::Explicit) {
+            let raw = d.bytes(0x7fe00010, b"OW")?;
+            if extended || raw.len() != size * count {
+                return Err(Error::Pixels);
+            }
+            return Ok(Self::Native(raw.chunks_exact(size)));
+        }
+        let (&basic, items) = d.fragments.split_first().ok_or(Error::Pixels)?;
+        if items.len() < count || ((extended || syntax == Syntax::Rle) && items.len() != count) {
+            return Err(Error::Pixels);
+        }
+        let (offsets, lengths) = if extended {
+            if !basic.is_empty() {
+                return Err(Error::Pixels);
+            }
+            let table = |tag| -> Result<Vec<u64>> {
+                let bytes = d.bytes(tag, b"OV")?;
+                if bytes.len() != 8 * count {
+                    return Err(Error::Pixels);
+                }
+                Ok(bytes
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .copied()
+                    .map(u64::from_le_bytes)
+                    .collect())
+            };
+            (table(0x7fe00001)?, table(0x7fe00002)?)
+        } else {
+            if !basic.is_empty() && basic.len() != 4 * count {
+                return Err(Error::Pixels);
+            }
+            let offsets = basic
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|word| u64::from(u32::from_le_bytes(*word)))
+                .collect();
+            (offsets, Vec::new())
+        };
+        Ok(Self::Encapsulated {
+            syntax,
+            stream: Fragments {
+                items,
+                unread: &[],
+                offset: 0,
+            },
+            offsets,
+            lengths,
+        })
+    }
+}
 
 pub struct Frames<'a> {
-    syntax: Syntax,
     shape: [usize; 2],
-    data: Vec<&'a [u8]>,
+    source: Source<'a>,
+    frames: std::ops::Range<usize>,
     shift: u16,
     signed: bool,
 }
 impl<'a> Frames<'a> {
-    pub fn new(d: &Dataset<'a>, syntax: Syntax, shape: [usize; 2], count: usize) -> Result<Self> {
+    pub fn new(
+        d: &'a Dataset<'a>,
+        syntax: Syntax,
+        shape: [usize; 2],
+        count: usize,
+    ) -> Result<Self> {
         let bits = d.number(0x00280101)?;
         let signed = d.number(0x00280103)?;
         if d.number(0x00280100)? != 16
@@ -24,56 +122,55 @@ impl<'a> Frames<'a> {
             return Err(Error::Pixels);
         }
         let size = 2 * shape[0] * shape[1];
-        let data = match syntax {
-            Syntax::Implicit | Syntax::Explicit => {
-                let raw = d.bytes(0x7fe00010, b"OW")?;
-                if raw.len() != size * count {
-                    return Err(Error::Pixels);
-                }
-                raw.chunks_exact(size).collect()
-            }
-            Syntax::Jpeg | Syntax::Rle => {
-                let (table, frames) = d.fragments.split_first().ok_or(Error::Pixels)?;
-                if frames.len() != count
-                    || (!table.is_empty() && table.len() != 4 * count)
-                    || d.has(0x7fe00001)
-                {
-                    return Err(Error::Unsupported);
-                }
-                let mut offset = 0;
-                for (word, frame) in table.as_chunks::<4>().0.iter().zip(frames) {
-                    if u32::from_le_bytes(*word) as usize != offset {
-                        return Err(Error::Pixels);
-                    }
-                    offset += 8 + frame.len();
-                }
-                frames.to_vec()
-            }
-        };
         Ok(Self {
-            syntax,
             shape,
-            data,
+            source: Source::new(d, syntax, size, count)?,
+            frames: 0..count,
             shift: 16 - bits,
             signed: signed == 1,
         })
     }
-    pub fn decode(&self, index: usize, slope: f64, intercept: f64) -> Result<Vec<f32>> {
+    pub fn decode_next(&mut self, slope: f64, intercept: f64) -> Result<Vec<f32>> {
         if slope == 0. {
             return Err(Error::Pixels);
         }
-        let raw = self.data[index];
+        let index = self.frames.next().ok_or(Error::Pixels)?;
         let decoded;
-        let bytes = match self.syntax {
-            Syntax::Rle => {
-                decoded = rle(raw, self.shape)?;
+        let bytes = match &mut self.source {
+            Source::Native(chunks) => chunks.next().ok_or(Error::Pixels)?,
+            Source::Encapsulated {
+                syntax,
+                stream,
+                offsets,
+                lengths,
+            } => {
+                let start = stream.offset;
+                if offsets.get(index).is_some_and(|&offset| offset != start) {
+                    return Err(Error::Pixels);
+                }
+                // Let the JPEG parser consume through EOI, including markers
+                // split across items. Marker-like bytes in APP data are legal.
+                decoded = if *syntax == Syntax::Jpeg {
+                    jpeg(&mut *stream, self.shape)?
+                } else {
+                    rle(stream.take_item().ok_or(Error::Pixels)?, self.shape)?
+                };
+                if !matches!(stream.unread, [] | [0])
+                    || stream.items.len() < self.frames.len()
+                    || (self.frames.is_empty() && !stream.items.is_empty())
+                {
+                    return Err(Error::Pixels);
+                }
+                // Extended lengths exclude both the Item header and DICOM
+                // padding. These frames always occupy exactly one item.
+                if let Some(&len) = lengths.get(index)
+                    && len != stream.offset - start - 8 - stream.unread.len() as u64
+                {
+                    return Err(Error::Pixels);
+                }
+                stream.unread = &[];
                 &decoded[..]
             }
-            Syntax::Jpeg => {
-                decoded = jpeg(raw, self.shape)?;
-                &decoded[..]
-            }
-            _ => raw,
         };
         bytes
             .as_chunks::<2>()
@@ -97,7 +194,7 @@ impl<'a> Frames<'a> {
     }
 }
 
-fn jpeg(data: &[u8], [w, h]: [usize; 2]) -> Result<Vec<u8>> {
+fn jpeg(data: impl Read, [w, h]: [usize; 2]) -> Result<Vec<u8>> {
     let mut decoder = Decoder::new(data);
     decoder.set_max_decoding_buffer_size(2 * w * h);
     decoder.read_info().map_err(|_| Error::Pixels)?;

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { renderSlice } from '../src/window.ts';
+import { renderPreview, renderSlice } from '../src/window.ts';
 
 const data = readFileSync(new URL('../static/phantom.i16', import.meta.url));
 const volume = new DataView(data.buffer, data.byteOffset, data.length);
@@ -18,6 +18,33 @@ test('the viewer includes 41 planes with low and high density inserts', () => {
 test('unit width is a binary threshold', () => {
   const pixels = renderSlice(volume, 20, 300, 1);
   assert.deepEqual(new Set(pixels), new Set([0,255]));
+});
+
+test('mask tint follows the source samples, independent of the intensity projection', () => {
+  for (const [plane, step] of [['xy', 16384], ['xz', 128], ['yz', 1]]) {
+    const sample = new DataView(new ArrayBuffer(data.length));
+    sample.setInt16(8 * step * 2, 300, true);
+    const first = (projection, mask) =>
+      [...renderPreview(sample, 0, 128, 256, plane, projection, mask).slice(0, 4)];
+    assert.deepEqual(first('single', 'high'), [0, 0, 0, 255]);
+    assert.deepEqual(first('min', 'off'), [0, 0, 0, 255]);
+    assert.deepEqual(first('min', 'high'), [127, 56, 24, 255]);
+    assert.deepEqual(first('max', 'high'), [255, 183, 151, 255]);
+    sample.setInt16(8 * step * 2, 299, true);
+    assert.deepEqual(first('mean', 'high'), first('mean', 'off'));
+  }
+});
+
+test('the range includes both limits and ignores a mean inside the band without a hit', () => {
+  const sample = new DataView(new ArrayBuffer(data.length));
+  const first = (projection, mode) =>
+    [...renderPreview(sample, 0, 128, 256, 'xy', projection, mode).slice(0, 4)];
+  for (let z = 0; z < 9; z++) sample.setInt16(z * 32768, z < 5 ? 299 : 701, true);
+  assert.deepEqual(first('mean', 'band'), first('mean', 'off'));
+  for (const value of [300, 700]) {
+    sample.setInt16(4 * 32768, value, true);
+    assert.deepEqual(first('max', 'band'), [255, 183, 151, 255]);
+  }
 });
 
 test('each voxel plane projects nine samples before windowing', () => {

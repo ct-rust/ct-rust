@@ -1,7 +1,7 @@
 //! Resample a volume onto a millimetre RAS+ lattice in its coded world space.
+use crate::geometry::{inverse, transform};
 use ct_core::{Error, Geometry, Volume, voxel_count};
 use std::array::from_fn;
-type Matrix = [[f64; 3]; 3];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Interpolation {
@@ -9,80 +9,6 @@ pub enum Interpolation {
     Linear,
     /// Discrete masks or labels. Ties round towards the higher index.
     Nearest,
-}
-
-fn transform(g: &Geometry) -> Result<([[f64; 4]; 3], i16), Error> {
-    let unit = match g.units {
-        1 => 1000.,
-        2 => 1.,
-        3 => 0.001,
-        _ => return Err(Error::InvalidGeometry),
-    };
-    let (rows, code) = if g.sform_code > 0 {
-        (g.affine.map(|r| r.map(f64::from)), g.sform_code)
-    } else if g.qform_code > 0 {
-        let [mut b, mut c, mut d] = g.quaternion.map(f64::from);
-        let norm = b * b + c * c + d * d;
-        if norm > 1. + 1e-5 || !matches!(g.qfac, 1. | -1.) || g.spacing.iter().any(|s| *s <= 0.) {
-            return Err(Error::InvalidGeometry);
-        }
-        let a = if norm > 1. {
-            b /= norm.sqrt();
-            c /= norm.sqrt();
-            d /= norm.sqrt();
-            0.
-        } else {
-            (1. - norm).sqrt()
-        };
-        let [sx, sy, sz] = g.spacing.map(f64::from);
-        let sz = sz * f64::from(g.qfac);
-        let [x, y, z] = g.offset.map(f64::from);
-        (
-            [
-                [
-                    (1. - 2. * (c * c + d * d)) * sx,
-                    2. * (b * c - a * d) * sy,
-                    2. * (b * d + a * c) * sz,
-                    x,
-                ],
-                [
-                    2. * (b * c + a * d) * sx,
-                    (1. - 2. * (b * b + d * d)) * sy,
-                    2. * (c * d - a * b) * sz,
-                    y,
-                ],
-                [
-                    2. * (b * d - a * c) * sx,
-                    2. * (c * d + a * b) * sy,
-                    (1. - 2. * (b * b + c * c)) * sz,
-                    z,
-                ],
-            ],
-            g.qform_code,
-        )
-    } else {
-        return Err(Error::InvalidGeometry);
-    };
-    if !rows.iter().flatten().all(|v| v.is_finite()) {
-        return Err(Error::InvalidGeometry);
-    }
-    Ok((rows.map(|r| r.map(|v| v * unit)), code))
-}
-
-fn inverse([[a, b, c, _], [d, e, f, _], [g, h, i, _]]: [[f64; 4]; 3]) -> Result<Matrix, Error> {
-    let adj = [
-        [e * i - f * h, c * h - b * i, b * f - c * e],
-        [f * g - d * i, a * i - c * g, c * d - a * f],
-        [d * h - e * g, b * g - a * h, a * e - b * d],
-    ];
-    let det = a * adj[0][0] + b * adj[1][0] + c * adj[2][0];
-    let scale = (a * a + b * b + c * c).sqrt()
-        * (d * d + e * e + f * f).sqrt()
-        * (g * g + h * h + i * i).sqrt();
-    if det.abs() <= scale * 1e-10 {
-        return Err(Error::InvalidGeometry);
-    }
-    Ok(adj.map(|r| r.map(|v| v / det)))
 }
 
 fn sample(volume: &Volume, mut p: [f64; 3], mode: Interpolation, fill: f32) -> f32 {

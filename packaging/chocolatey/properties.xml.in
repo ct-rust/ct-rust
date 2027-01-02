@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<coreProperties xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns="http://schemas.openxmlformats.org/package/2006/metadata/core-properties">
+  <dc:creator>CT Rust contributors</dc:creator>
+  <dc:identifier>ct</dc:identifier>
+  <version>$version</version>
+</coreProperties>

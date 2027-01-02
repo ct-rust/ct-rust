@@ -1,12 +1,21 @@
 //! Import one regular volume from classic or Enhanced CT DICOM files.
-//! Export binary masks with references to the original DICOM frames.
+//! Read and write binary masks with references to the original DICOM frames.
+//! With the `fake` feature, generate a synthetic classic CT series and DICOMDIR.
 //! See the crate README for the exact subset and rejection rules.
 mod dataset;
+mod media;
+#[cfg(feature = "fake")]
+mod phantom;
+#[cfg(feature = "fake")]
+pub use phantom::write_phantom;
 mod pixels;
 mod seg;
+mod series;
+mod write;
 use ct_core::{Geometry, Volume, voxel_count};
-use dataset::Dataset;
-pub use seg::write_seg;
+use dataset::{Dataset, Syntax};
+pub use seg::{SegmentInfo, list_segments, read_seg, read_segment, write_seg, write_segments};
+pub use series::{SeriesInfo, SeriesReader, SeriesSelector, list_series, list_series_recursive};
 use std::{collections::HashSet, fmt, fs, io::Read, path::Path};
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -21,6 +30,13 @@ pub enum Error {
     Unsupported,
     Size,
     Series,
+    SeriesNotFound,
+    AmbiguousSeries,
+    Directory,
+    DirectoryInput,
+    SegReference,
+    SegmentRequired,
+    SegmentNotFound,
     Geometry,
     Pixels,
     Mask,
@@ -33,15 +49,22 @@ impl fmt::Display for Error {
             Self::Io => "cannot read or write DICOM file",
             Self::Mask => "expected a nonempty binary mask on the exact source CT grid",
             Self::Algorithm => "provide manual or a printable ASCII algorithm name of 1 to 64 bytes without backslashes",
-            Self::Exists => "output file already exists",
+            Self::Exists => "output already exists",
             Self::Empty => "no DICOM slices found",
             Self::Malformed => "invalid or truncated DICOM file",
             Self::Missing => "required DICOM attribute missing or empty",
-            Self::Unsupported => "unsupported encoding or image type for CT import",
+            Self::Unsupported => "unsupported DICOM encoding or image type",
+            Self::SegReference => "SEG references do not match the supplied CT series or repeat a source frame",
+            Self::SegmentRequired => "multiple binary segments, use --segment-number N to choose one",
+            Self::SegmentNotFound => "no such segment number in this SEG",
             Self::Size => "DICOM file or series outside supported size limits",
             Self::Series => "mixed series, inconsistent frame of reference or duplicate instance",
+            Self::SeriesNotFound => "no matching CT series or member instance in the source",
+            Self::AmbiguousSeries => "multiple CT series share that series number, select a member file instead",
+            Self::Directory => "invalid DICOMDIR records, file IDs or CT references",
+            Self::DirectoryInput => "supply DICOMDIR directly or choose a directory containing only DICOM instances",
             Self::Geometry => "inconsistent, duplicate or irregular DICOM slice geometry",
-            Self::Pixels => "invalid CT pixel encoding or rescale parameters",
+            Self::Pixels => "invalid DICOM pixel encoding or rescale parameters",
         })
     }
 }
@@ -65,6 +88,7 @@ struct Slice {
     instance: String,
     frame: Option<usize>,
     lossy: bool,
+    synthetic: bool,
     shape: [usize; 2],
     position: Point,
     x: Point,
@@ -91,8 +115,22 @@ fn group<'a, 'b>(
     }
 }
 
-fn decode(bytes: &[u8], remaining: usize) -> Result<Vec<Slice>> {
-    let (d, syntax) = Dataset::parse(bytes)?;
+fn dimensions(d: &Dataset<'_>, enhanced: bool) -> Result<[usize; 3]> {
+    let [w, h] = [d.number(0x00280011)?, d.number(0x00280010)?].map(usize::from);
+    let count = if enhanced || d.has(0x00280008) {
+        d.text(0x00280008, b"IS")?
+            .parse::<usize>()
+            .map_err(|_| Error::Malformed)?
+    } else {
+        1
+    };
+    if !enhanced && (count != 1 || d.has(0x52009229) || d.has(0x52009230)) {
+        return Err(Error::Unsupported);
+    }
+    Ok([w, h, count])
+}
+
+fn decode(d: Dataset<'_>, syntax: Syntax, remaining: usize) -> Result<Vec<Slice>> {
     let class = d.uid(0x00080016)?;
     let enhanced = class == ENHANCED;
     if !matches!(class, CLASSIC | ENHANCED)
@@ -119,22 +157,12 @@ fn decode(bytes: &[u8], remaining: usize) -> Result<Vec<Slice>> {
         return Err(Error::Series);
     }
     let series = [d.uid(0x0020000D)?, d.uid(0x0020000E)?, d.uid(0x00200052)?].map(str::to_owned);
-    let [w, h] = [d.number(0x00280011)?, d.number(0x00280010)?].map(usize::from);
-    let count = if enhanced || d.has(0x00280008) {
-        d.text(0x00280008, b"IS")?
-            .parse::<usize>()
-            .map_err(|_| Error::Malformed)?
-    } else {
-        1
-    };
+    let [w, h, count] = dimensions(&d, enhanced)?;
     let n = voxel_count([w, h, count]).map_err(|_| Error::Size)?;
     if n > remaining {
         return Err(Error::Size);
     }
-    if !enhanced && (count != 1 || d.has(0x52009229) || d.has(0x52009230)) {
-        return Err(Error::Unsupported);
-    }
-    let frames = pixels::Frames::new(&d, syntax, [w, h], count)?;
+    let mut frames = pixels::Frames::new(&d, syntax, [w, h], count)?;
     let (shared, per_frame) = if enhanced {
         let items = d.items(0x52009230)?;
         if items.len() != count {
@@ -143,6 +171,11 @@ fn decode(bytes: &[u8], remaining: usize) -> Result<Vec<Slice>> {
         (d.one(0x52009229)?, items)
     } else {
         (&d, std::slice::from_ref(&d))
+    };
+    let synthetic = match d.text(0x0008001c, b"CS") {
+        Ok(value) => value == "YES",
+        Err(Error::Missing) => false,
+        Err(err) => return Err(err),
     };
     let mut slices = Vec::with_capacity(count);
     for (index, frame) in per_frame.iter().enumerate() {
@@ -194,11 +227,12 @@ fn decode(bytes: &[u8], remaining: usize) -> Result<Vec<Slice>> {
             };
         let [slope] = transform.decimals(0x00281053)?;
         let [intercept] = transform.decimals(0x00281052)?;
-        let pixels = frames.decode(index, slope, intercept)?;
+        let pixels = frames.decode_next(slope, intercept)?;
         slices.push(Slice {
             series: series.clone(),
             instance: instance.to_owned(),
             frame: enhanced.then_some(index + 1),
+            synthetic,
             lossy: (d.has(0x00282110) && d.text(0x00282110, b"CS")? != "00")
                 || d.has(0x00282112)
                 || d.has(0x00282114),
@@ -299,43 +333,20 @@ fn stack(mut slices: Vec<Slice>) -> Result<Source> {
     Ok(Source { volume, slices })
 }
 
-/// Read one file or every regular file directly in one series directory.
+/// Read one CT file, a DICOMDIR index, or one series directory.
 /// Filenames and instance numbers never determine ordering.
 pub fn read(path: impl AsRef<Path>) -> Result<Volume> {
-    Ok(load(path.as_ref())?.volume)
+    SeriesSelector::Strict.read(path)
 }
 
-fn load(path: &Path) -> Result<Source> {
-    let mut slices = Vec::new();
-    let mut total = 0usize;
-    let mut add = |file: &Path| -> Result<()> {
-        const MAX_BYTES: u64 = 320 * 1024 * 1024;
-        let mut bytes = Vec::new();
-        fs::File::open(file)?
-            .take(MAX_BYTES + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_BYTES || slices.len() >= 32767 {
-            return Err(Error::Size);
-        }
-        let batch = decode(&bytes, ct_core::MAX_VOXELS - total)?;
-        if batch.len() + slices.len() > 32767 {
-            return Err(Error::Size);
-        }
-        total += batch.iter().map(|s| s.pixels.len()).sum::<usize>();
-        slices.extend(batch);
-        Ok(())
-    };
-    if path.is_dir() {
-        for entry in fs::read_dir(path)? {
-            let entry = entry?;
-            if entry.file_type()?.is_file() {
-                add(&entry.path())?;
-            }
-        }
-    } else if path.is_file() {
-        add(path)?;
-    } else {
-        return Err(Error::Io);
+fn read_file(path: &Path) -> Result<Vec<u8>> {
+    const MAX_BYTES: u64 = 320 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(Error::Size);
     }
-    stack(slices)
+    Ok(bytes)
 }

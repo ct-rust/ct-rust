@@ -17,6 +17,20 @@ To run without installing, use `cargo run -p ct -- fake --help`.
 The standalone CLI crate can also be installed with
 `cargo install --locked --path ct-cli`, which supplies the `ct-cli` executable.
 
+## Homebrew
+
+Once the public tap and matching release are available, install on macOS
+or Linux with one command.
+
+```sh
+brew install ct-rust/tap/ct
+```
+
+Homebrew resolves `ct-rust/tap` to [ct-rust/homebrew-tap](https://github.com/ct-rust/homebrew-tap).
+If cloning stops at `could not read Username`, check whether the repository
+is publicly accessible. A public tap should require no GitHub credentials.
+Until publication, use the [checkout instructions](#from-the-checkout).
+
 ## Package channels
 
 This checkout contains the packaging definitions. The following commands
@@ -26,7 +40,7 @@ package availability is assumed.
 | Channel | One-time setup or prerequisite | Install |
 | --- | --- | --- |
 | Cargo | Obtain the registry names and release the seven crates under unused versions | `cargo install ct` |
-| Homebrew | After the formula is published, run `brew tap ct-rust/tap` | `brew install ct` |
+| Homebrew | Requires the public tap and matching GitHub release | `brew install ct-rust/tap/ct` |
 | Chocolatey | Use a feed containing the approved package, or add the local feed below | `choco install ct` |
 | Scoop | After the bucket is published, run `scoop bucket add ct-rust https://github.com/ct-rust/scoop-bucket` | `scoop install ct` |
 | Debian and Ubuntu | Add a signed source as described below | `sudo apt install ct` |

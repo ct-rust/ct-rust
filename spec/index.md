@@ -54,19 +54,31 @@ Rust library and CLI build.
 - `stats` returns the minimum, maximum, and arithmetic mean over all voxels.
   `normalize` maps the minimum to zero and the maximum to one. Constant
   images become zero. `threshold` returns a float32 mask with one at or
-  above the cutoff and zero below. These operations reject nonfinite inputs
-  before mutating an image. Geometry remains unchanged.
+  above `--cutoff` and zero below. Optional `--upper` excludes values strictly
+  above that limit. Both endpoints are inclusive and an equal pair selects
+  one exact intensity. Reject reversed bounds before file I/O. These
+  operations reject nonfinite inputs before mutating an image. Geometry
+  remains unchanged.
+- `islands INPUT OUTPUT` filters a binary NIfTI mask on its original grid.
+  Use six neighbours in 3D. Only shared faces connect voxels. Require
+  exactly one selection mode. `--largest` keeps a single largest component,
+  resolving ties by the lowest starting index in x-fastest storage order.
+  It fails on an empty mask. `--seed X,Y,Z` keeps the component containing
+  a zero-based voxel and fails for background or out-of-bounds coordinates.
+  `--min-size N` keeps all components with at least N voxels, where N is a
+  positive integer. An all-zero output is valid for this mode. Validate
+  the complete binary mask and seed before changing any values.
 - `window` uses the [DICOM LINEAR mapping](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.11.2.html)
-  on the selected plane or slab. The CLI writes grayscale PNG, defaults to slice
+  on the selected plane or slab. The CLI defaults to grayscale PNG, slice
   floor(depth / 2), center 0 and width 2000. Width 1 gives a step at
   center minus 0.5. Invalid widths, out-of-range indices and nonfinite
   inputs on the selected plane fail. The mapping uses the volume's scaled
   units. The reader cannot infer whether a NIfTI image is calibrated in HU.
 - The optional `dicom` feature imports the [documented classic and Enhanced CT subset](../ct-dicom/README.md).
-  Each file has a 320 MiB limit, a budget of 500,000 elements and sequence
-  items and a maximum sequence depth of 16. Accept native implicit or
-  explicit VR little-endian data, RLE Lossless and JPEG Lossless Process 14
-  with one fragment per frame. Read Enhanced CT geometry and rescale
+  Each file has a 320 MiB limit, a combined budget of 500,000 elements,
+  sequence items and encapsulated pixel items, and a maximum sequence
+  depth of 16. Accept native implicit or explicit VR little-endian data,
+  RLE Lossless and JPEG Lossless Process 14. Read Enhanced CT geometry and rescale
   transforms from shared or per-frame functional groups. Reject ambiguous
   definitions. Sort frames by the dot
   product of Image Position (Patient) and the normalized cross product of the
@@ -80,6 +92,54 @@ Rust library and CLI build.
   Convert LPS to RAS by negating the first two affine rows. Save the scanner
   sform in mm. Apply each frame's slope and intercept once after unpacking its
   signed or unsigned stored values. DICOM conversion errors omit tag values.
+- `series INPUT [--json]` inventories classic and Enhanced CT by Series
+  Instance UID. Use the same input and parser limits as import. Ignore other parseable
+  SOP classes. Fail on unreadable or malformed files, unsupported transfer
+  syntaxes, duplicate CT SOP instances or inconsistent study, frame of
+  reference, Series Number, CT class or dimensions within a series. Bound
+  discovery and explicit selection to 65,536 CT files. Do not decode
+  pixels during discovery. A listing does not establish importability.
+  JSON is an array sorted by numeric `series_number` with missing numbers
+  last as null. Return `unique_number`, `kind` (`classic` or `enhanced`),
+  `files` and `shape` (columns, rows, sum of declared frames). Exclude UIDs,
+  filenames, paths and patient fields. No CT series gives an empty array.
+- `import`, `seg` and `import-seg` accept either `--series-number N` or
+  `--series-from FILE`. The signed Series Number must identify exactly
+  one series. The file selector requires a matching SOP instance in the
+  same study and series in the source. Decode only selected CT pixels,
+  preserving the existing grid and reference checks. With neither option,
+  require one dedicated CT series and reject mixed inputs.
+- `series`, `import`, `seg` and `import-seg` accept a CT file, a DICOMDIR
+  index or a directory. Read direct regular files by default. `--recursive`
+  (`-r`) includes subdirectories, skipping symbolic links and Windows
+  reparse points found during traversal. Reject recursive scans exceeding
+  32 levels below the input or 131,072 directory entries. Group series
+  across the entire tree. Fail if a walk encounters an index. Use the
+  DICOMDIR path explicitly for indexed media.
+- For an explicit file named `DICOMDIR` (ASCII case insensitive), require
+  [Media Storage Directory Storage](https://dicom.nema.org/medical/dicom/current/output/chtml/part04/sect_I.4.html)
+  in Explicit VR Little Endian. Follow [directory record offsets](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_F.3.2.2.html)
+  from the root through sibling and child links. Reject inconsistent
+  file sets, inactive records, invalid offsets, repeated or unreachable
+  records, an incorrect last root or duplicate File IDs. Accept at most
+  32,767 directory records. Require valid [File ID components](https://dicom.nema.org/medical/dicom/current/output/chtml/part10/sect_8.2.html)
+  using the [DICOM media character set](https://dicom.nema.org/medical/dicom/current/output/chtml/part10/sect_8.5.html).
+  Open only declared classic and Enhanced CT IMAGE references in the
+  PATIENT → STUDY → SERIES hierarchy. Resolve paths relative to the
+  index and reject links in referenced CT paths. Check study, series,
+  SOP class, SOP instance and transfer syntax against each CT file
+  before applying series selection. Do not scan for unlisted files.
+- [RLE](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/sect_A.4.2.html)
+  requires a single fragment per frame. JPEG frames can span fragments.
+  Each fragment must have an even payload length of at least two bytes.
+  Stream JPEG data to the end-of-image marker and allow a single trailing
+  zero pad byte in the last item. No item may contain parts of two frames.
+  Check the Basic Offset Table when present against actual frame starts,
+  counting from the first fragment's item tag and including item headers.
+  An empty Basic Offset Table is valid. Extended offsets and lengths must
+  appear together, with one entry per frame, one fragment per frame and
+  an empty Basic Offset Table. Verify lengths excluding item headers and
+  DICOM padding. Reject missing, surplus and inconsistent pixel items.
 - `resample INPUT OUTPUT --spacing S` outputs an isotropic RAS+ sform
   with positive spacing S in mm. Use the coded sform, falling back to a
   coded qform when absent. Convert known spatial units to mm. Reject
@@ -89,13 +149,39 @@ Rust library and CLI build.
   trilinear interpolation or nearest neighbour (`--labels`, ties up).
   Replicate the edge within half a voxel and use `--fill` beyond it.
   Defaults are −1000 for intensities and zero for labels.
-- `seg SOURCE MASK OUTPUT --algorithm NAME` exports one native, one-bit
-  binary DICOM SEG. Require a nonempty binary mask with identical shape
+- `seg SOURCE MASK OUTPUT --algorithm NAME` exports a native, one-bit
+  binary DICOM SEG. Each repeated `--add-mask FILE` adds a segment.
+  Require every mask to be nonempty and binary with identical shape
   and geometry, consistent positive source thickness and no indication of
   prior lossy compression. Use `manual` for hand-drawn masks. Other names
   identify an automatic algorithm. Pack bits least significant first
-  continuously across frames. Pad the entire field to even byte length.
-  Use local `99CTRUST` codes for a generic region. See the policy below.
+  continuously across frames and segments. Pad the entire field to even
+  byte length. Assign Segment Numbers from one in argument order and
+  encode one frame per source plane per segment. Preserve overlap. Use one
+  algorithm designation and generic labels. Limit all masks together to
+  134,217,728 samples and 32,767 frames within the file metadata budget.
+  Set Synthetic Data (0008,001C) to `YES` if any source instance declares
+  `YES`. Otherwise omit the attribute.
+  Use local `99CTRUST` codes for generic regions. See the policy below.
+- `segments FILE --json` lists `segment_number`, `frames` and
+  `foreground_voxels` for each binary segment in numeric order. Count
+  only encoded samples and ignore field padding. Omit labels, paths
+  and UIDs. Listing does not establish CT correspondence.
+- `import-seg SOURCE SEGMENTATION OUTPUT` restores one nonempty binary
+  segment as a NIfTI mask. Require `--segment-number N` for multiple
+  segments. Require unique Segment Numbers from 1 through the number
+  of segments, independent of sequence order. Accept native one-bit Explicit VR Little Endian
+  SEG with OB Pixel Data, shared orientation and pixel measures, and one
+  referenced CT series. Check study and frame of reference, dimensions,
+  spacing, orientation and slice thickness against the original CT.
+  Each frame, including those of other segments, must identify a declared
+  segment and one listed source instance,
+  declare preserved spatial locations and match the source position.
+  Use original one-based frame numbers for Enhanced CT. Reject duplicate
+  destinations within each segment. Decode the contiguous bit stream in
+  file order, placing selected frames on the source grid and filling
+  omitted planes with zeros.
+  Discard identifiers and segment descriptions in the output.
 - `window --plane xy|xz|yz` chooses horizontal and vertical voxel axes.
   The remaining axis selects the slice. The default is XY. No interpolation,
   pixel aspect correction or anatomical direction labelling occurs.
@@ -103,6 +189,47 @@ Rust library and CLI build.
   Defaults are one slice and a centered slab, rounding the start upwards.
   `--projection max|min|mean` combines original intensities before windowing
   and defaults to maximum. Invalid ranges and nonfinite selected voxels fail.
+  `--mask MASK` takes a binary NIfTI mask with identical shape and spatial
+  metadata and writes an RGB PNG. Highlight a pixel if any sample in its
+  slab is selected, regardless of the intensity projection. Average the
+  windowed gray value with orange (255, 112, 48) per channel, rounding down.
+  The synthetic viewer uses the same tint for samples at or above 300 HU
+  or within the inclusive 300–700 HU range. Check each sample before
+  projection so the mean alone cannot trigger a highlight.
+- `locate MASK` requires a nonempty binary mask. Report foreground `count`,
+  inclusive `min_voxel` and `max_voxel` and unweighted `centroid_voxel`
+  using zero-based x, y, z indices. Average voxel centres over all selected
+  regions. A centroid can be fractional or lie outside the selection.
+  Map the centroid to `centroid_ras_mm` using the coded sform, or the
+  coded qform if the sform is absent. Unknown units, missing calibration
+  or an invalid chosen transform yield unavailable physical coordinates
+  while preserving the voxel results. `--json` uses the five keys above,
+  three-element coordinate arrays and null for unavailable coordinates.
+- `crop INPUT MASK OUTPUT [--margin N]` uses the same inclusive bounds.
+  Require identical shape and geometry. Expand by N voxels per face,
+  default zero, clipping to the input without padding. Copy all samples
+  inside the box in storage order, including background. Preserve spacing
+  and units. For each coded sform and qform independently, transform the
+  lower corner to obtain the new origin in native units, retaining its
+  linear part and code. Reject invalid coded transforms and nonfinite
+  output origins. With no coded transforms, crop by index and leave the
+  geometry uncoded. Cropping changes the grid used for SEG export.
+- `uncrop-mask CROPPED ORIGINAL OUTPUT [--margin N]` restores a binary mask
+  on the original full grid. Recompute the box from the nonempty mask
+  used to define the crop and its margin, default zero. Validate the
+  cropped shape and all spatial metadata against the expected crop before
+  replacing the entire box. Preserve additions in the margin, clear
+  deleted voxels and leave zeros outside. An empty edited mask is valid.
+  Uncoded grids use index placement only. The caller must verify provenance.
+- `compare REFERENCE CANDIDATE` requires two binary masks with identical
+  dimensions and spatial metadata. Count foreground `intersection`, `union`,
+  `reference_only` and `candidate_only`. `difference` is the sum of the two
+  exclusive counts. For intersection I and union U, `dice` is 2I / (U + I)
+  and `jaccard` is I / U. Both scores are unavailable when both masks are
+  empty and zero when exactly one is empty. `--json` returns these seven
+  fields with null for unavailable scores. `--difference MASK` writes a
+  binary mask of all voxels selected in exactly one input. Report only
+  after a requested output succeeds. Differences do not change exit status.
 - `measure INPUT MASK` requires identical shapes and spatial metadata and a
   nonempty binary mask. Selected intensities must be finite. Report count,
   minimum, maximum, mean, corrected sample standard deviation and volume in
@@ -116,9 +243,32 @@ Rust library and CLI build.
   pattern, and seeded integer noise from −8 to +8 simulated HU. The default shape is 128 × 128 × 64 with
   1 mm spacing, seed zero and output `phantom.nii.gz`. No external data
   or random device is needed to generate the values.
+- `fake --dicom DIR` and `--output` are mutually exclusive. Generate only
+  the built-in phantom. Require a new directory under an existing parent.
+  Write one uncompressed Explicit VR Little Endian classic CT instance per
+  slice, starting at `CT/IM000001`. Use signed 16-bit HU with slope 1,
+  intercept 0, 1 mm spacing and LPS directions that preserve the identity
+  RAS grid. Set Synthetic Data (0008,001C) to `YES`. Generate fresh study,
+  series, frame of reference, instance and index UIDs and use UTC timestamps.
+  Stage all files before creating the destination. Publish `DICOMDIR` last,
+  with one patient, study and series and at most 32,764 image records.
+- Running `ct` or `ct-cli` without arguments prints the same help as
+  `--help` to standard output and exits with status 0. Help examples use
+  the invoked binary's name. Each subcommand has a usage example.
+- `info INPUT --json` writes one JSON object. The `shape` and `spacing`
+  arrays use x, y, z order. The `units` field is `m`, `mm`, `µm` or null
+  for unknown spatial units. Nonfinite spacing values become null. Other
+  fields are `voxel_count`, `min`, `max` and `mean`. The report omits paths
+  and source identifiers. Default text output is unchanged.
+- Validate numeric options before reading a volume. All floating-point
+  arguments must be finite. Spacing and slab size must be positive, and
+  window width must be at least 1. Invalid values are argument errors.
+  Slice and slab checks that depend on the selected plane are execution
+  errors and report the valid range for that volume.
 - CLI status codes are 0 for success or help, 1 for execution failures,
   and 2 for argument errors. `info` prints dimensions, spacing, minimum,
-  maximum, and mean to standard output. `measure` prints to standard output. File-writing commands are quiet
+  maximum, and mean to standard output. `series`, `measure`, `locate` and `compare`
+  print to standard output. Commands producing only files are quiet
   on success. Errors go to standard error.
 
 ## DICOM SEG metadata policy
@@ -143,5 +293,8 @@ SimpleITK 2.6.0 with GDCM read both 32 × 32 × 3 test masks correctly.
 On a 5 × 3 × 3 mask, it returned zero for the last five selected voxels.
 The bytes in the file matched NumPy's little-endian packed mask, including
 those five bits. The writer follows the [native multi-frame packing rule](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/chapter_8.html)
-and keeps the frames contiguous. Use `bin/test-dicom --gdcm` to reproduce
-the comparison. The discrepancy remains open.
+and keeps the frames contiguous. The independent Rust reader in
+`cargo test -p ct-cli --test interop classic_and_enhanced_encodings` recovers
+all 37 selected bits, including the final five. The `import-seg` round trip
+also recovers all 37. The tests verify PNG overlays on the first and last slices.
+The discrepancy with SimpleITK remains open.

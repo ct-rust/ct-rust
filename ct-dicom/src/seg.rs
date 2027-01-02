@@ -1,89 +1,13 @@
-//! Single-segment, one-bit, source-referenced DICOM Segmentation Storage.
-use super::{CLASSIC, ENHANCED, Error, Result, Slice, Source, load};
+//! One-bit, source-referenced DICOM Segmentation Storage.
+mod read;
+use super::write::{Writer, tag, uid};
+use super::{CLASSIC, ENHANCED, Error, Result, SeriesSelector, Slice, Source};
 use ct_core::Volume;
+pub use read::{SegmentInfo, list_segments, read_seg, read_segment};
 use std::{collections::BTreeSet, io::Write, path::Path};
 use time::OffsetDateTime;
 
 const SEG: &str = "1.2.840.10008.5.1.4.1.1.66.4";
-const EXPLICIT: &str = "1.2.840.10008.1.2.1";
-
-fn uid() -> Result<String> {
-    let mut bytes = [0; 16];
-    getrandom::fill(&mut bytes).map_err(|_| Error::Io)?;
-    // UUID v4 represented under the DICOM 2.25 root.
-    bytes[6] = (bytes[6] & 15) | 0x40;
-    bytes[8] = (bytes[8] & 63) | 0x80;
-    Ok(format!("2.25.{}", u128::from_be_bytes(bytes)))
-}
-
-fn tag(t: u32) -> [u8; 4] {
-    t.rotate_left(16).to_le_bytes()
-}
-
-/// All short VR values below are fixed strings, bounded UIDs, or validated LO.
-/// Long values are bounded by the workspace voxel and slice limits.
-#[derive(Default)]
-struct Writer(Vec<u8>);
-impl Writer {
-    fn field(&mut self, t: u32, vr: &str, data: &[u8]) {
-        self.0.extend(tag(t));
-        self.0.extend(vr.as_bytes());
-        let len = data.len().next_multiple_of(2);
-        if matches!(vr, "OB" | "SQ") {
-            self.0.extend([0; 2]);
-            self.0.extend((len as u32).to_le_bytes());
-        } else {
-            self.0.extend((len as u16).to_le_bytes());
-        }
-        self.0.extend(data);
-        if data.len() != len {
-            self.0
-                .push(if matches!(vr, "UI" | "OB") { 0 } else { b' ' });
-        }
-    }
-    fn text(&mut self, t: u32, vr: &str, s: &str) {
-        self.field(t, vr, s.as_bytes());
-    }
-    fn us(&mut self, t: u32, n: u16) {
-        self.field(t, "US", &n.to_le_bytes());
-    }
-    fn seq(&mut self, t: u32, items: impl IntoIterator<Item = Writer>) {
-        let mut bytes = Vec::new();
-        for item in items {
-            bytes.extend(tag(0xfffee000));
-            bytes.extend((item.0.len() as u32).to_le_bytes());
-            bytes.extend(item.0);
-        }
-        self.field(t, "SQ", &bytes);
-    }
-    fn one(&mut self, t: u32, build: impl FnOnce(&mut Self)) {
-        let mut item = Self::default();
-        build(&mut item);
-        self.seq(t, [item]);
-    }
-    fn code(&mut self, t: u32, scheme: &str, value: &str, meaning: &str) {
-        self.one(t, |item| {
-            item.text(0x00080100, "SH", value);
-            item.text(0x00080102, "SH", scheme);
-            item.text(0x00080104, "LO", meaning);
-        });
-    }
-    fn ds(&mut self, t: u32, values: &[f64]) {
-        let fields: Vec<_> = values
-            .iter()
-            .map(|v| {
-                let plain = v.to_string();
-                if plain.len() <= 16 {
-                    plain
-                } else {
-                    format!("{v:.9e}")
-                }
-            })
-            .collect();
-        self.text(t, "DS", &fields.join("\\"));
-    }
-}
-
 fn reference(s: &Slice) -> Writer {
     let mut r = Writer::default();
     r.text(
@@ -94,7 +18,7 @@ fn reference(s: &Slice) -> Writer {
     r.text(0x00081155, "UI", &s.instance);
     r
 }
-fn frame(s: &Slice, index: usize) -> Writer {
+fn frame(s: &Slice, index: usize, segment: u16) -> Writer {
     let mut f = Writer::default();
     f.one(0x00089124, |derivation| {
         let mut image = reference(s);
@@ -112,31 +36,45 @@ fn frame(s: &Slice, index: usize) -> Writer {
         derivation.code(0x00089215, "DCM", "113076", "Segmentation");
     });
     f.one(0x00209111, |content| {
-        let values = [1u32, index as u32 + 1].map(u32::to_le_bytes);
+        let values = [u32::from(segment), index as u32 + 1].map(u32::to_le_bytes);
         content.field(0x00209157, "UL", values.as_flattened());
     });
     f.one(0x00209113, |p| p.ds(0x00200032, &s.position));
-    f.one(0x0062000a, |id| id.us(0x0062000b, 1));
+    f.one(0x0062000a, |id| id.us(0x0062000b, segment));
     f
 }
 
-fn encode(source: &Source, mask: &Volume, algorithm: &str) -> Result<Vec<u8>> {
-    if mask.shape() != source.volume.shape()
-        || mask.geometry != source.volume.geometry
-        || !mask.voxels().contains(&1.)
-    {
+fn encode(source: &Source, masks: &[Volume], algorithm: &str) -> Result<Vec<u8>> {
+    if masks.is_empty() {
         return Err(Error::Mask);
     }
+    let [w, h, depth] = source.volume.shape();
+    let n = depth
+        .checked_mul(masks.len())
+        .filter(|&n| n <= 32767)
+        .ok_or(Error::Size)?;
+    let total = ct_core::voxel_count([w, h, n]).map_err(|_| Error::Size)?;
+    let count = masks.len() as u16;
     if source.slices.iter().any(|s| s.lossy) {
         return Err(Error::Unsupported);
     }
-    // Native binary frames share a bitstream. Only the entire field is padded.
-    let mut bits = vec![0u8; mask.voxels().len().div_ceil(8)];
-    for (i, &value) in mask.voxels().iter().enumerate() {
-        if value == 1. {
-            bits[i / 8] |= 1 << (i % 8);
-        } else if value != 0. {
+    // Segment boundaries, like frame boundaries, may split a byte.
+    let mut bits = vec![0u8; total.div_ceil(8)];
+    for (k, mask) in masks.iter().enumerate() {
+        if mask.shape() != source.volume.shape()
+            || mask.geometry != source.volume.geometry
+            || !mask.voxels().contains(&1.)
+        {
             return Err(Error::Mask);
+        }
+        let start = k * mask.voxels().len();
+        for (i, &value) in mask.voxels().iter().enumerate() {
+            if value == 1. {
+                let bit = start + i;
+                bits[bit / 8] |= 1 << (bit % 8);
+            } else if value != 0. {
+                return Err(Error::Mask);
+            }
         }
     }
     let algorithm = algorithm.trim();
@@ -157,24 +95,14 @@ fn encode(source: &Source, mask: &Volume, algorithm: &str) -> Result<Vec<u8>> {
     }
     let [study, series, reference_frame] = &first.series;
     let instance = uid()?;
-    let mut meta = Writer::default();
-    meta.field(0x00020001, "OB", &[0, 1]);
-    meta.text(0x00020002, "UI", SEG);
-    meta.text(0x00020003, "UI", &instance);
-    meta.text(0x00020010, "UI", EXPLICIT);
-    meta.text(
-        0x00020012,
-        "UI",
-        "2.25.232279087616301214553675138090434949883",
-    );
-    let mut out = Writer(vec![0; 128]);
-    out.0.extend(b"DICM");
-    out.field(0x00020000, "UL", &(meta.0.len() as u32).to_le_bytes());
-    out.0.extend(meta.0);
+    let mut out = Writer::part10(SEG, &instance);
     let now = OffsetDateTime::now_utc();
     out.text(0x00080008, "CS", "DERIVED\\PRIMARY");
     out.text(0x00080016, "UI", SEG);
     out.text(0x00080018, "UI", &instance);
+    if source.slices.iter().any(|s| s.synthetic) {
+        out.text(0x0008001c, "CS", "YES");
+    }
     out.text(0x00080020, "DA", "");
     out.text(
         0x00080023,
@@ -234,7 +162,6 @@ fn encode(source: &Source, mask: &Volume, algorithm: &str) -> Result<Vec<u8>> {
             item
         }),
     );
-    let [w, h, n] = mask.shape();
     out.us(0x00280002, 1);
     out.text(0x00280004, "CS", "MONOCHROME2");
     out.text(0x00280008, "IS", &n.to_string());
@@ -250,18 +177,27 @@ fn encode(source: &Source, mask: &Volume, algorithm: &str) -> Result<Vec<u8>> {
     }
     out.text(0x00282110, "CS", "00");
     out.text(0x00620001, "CS", "BINARY");
-    out.one(0x00620002, |item| {
-        item.code(0x00620003, "99CTRUST", "REGION", "Region of interest");
-        item.us(0x00620004, 1);
-        item.text(0x00620005, "LO", "Binary mask");
-        if algorithm == "manual" {
-            item.text(0x00620008, "CS", "MANUAL");
-        } else {
-            item.text(0x00620008, "CS", "AUTOMATIC");
-            item.text(0x00620009, "LO", algorithm);
-        }
-        item.code(0x0062000f, "99CTRUST", "MASK", "Binary mask");
-    });
+    out.seq(
+        0x00620002,
+        (1..=count).map(|number| {
+            let mut item = Writer::default();
+            item.code(0x00620003, "99CTRUST", "REGION", "Region of interest");
+            item.us(0x00620004, number);
+            if count == 1 {
+                item.text(0x00620005, "LO", "Binary mask");
+            } else {
+                item.text(0x00620005, "LO", &format!("Binary mask {number}"));
+            }
+            if algorithm == "manual" {
+                item.text(0x00620008, "CS", "MANUAL");
+            } else {
+                item.text(0x00620008, "CS", "AUTOMATIC");
+                item.text(0x00620009, "LO", algorithm);
+            }
+            item.code(0x0062000f, "99CTRUST", "MASK", "Binary mask");
+            item
+        }),
+    );
     out.text(0x00700080, "CS", "MASK");
     out.text(0x00700081, "LO", "");
     out.text(0x00700084, "PN", "");
@@ -276,7 +212,13 @@ fn encode(source: &Source, mask: &Volume, algorithm: &str) -> Result<Vec<u8>> {
     });
     out.seq(
         0x52009230,
-        source.slices.iter().enumerate().map(|(i, s)| frame(s, i)),
+        (1..=count).flat_map(|number| {
+            source
+                .slices
+                .iter()
+                .enumerate()
+                .map(move |(i, s)| frame(s, i, number))
+        }),
     );
     out.field(0x7fe00010, "OB", &bits);
     Ok(out.0)
@@ -291,24 +233,78 @@ pub fn write_seg(
     output: impl AsRef<Path>,
     algorithm: &str,
 ) -> Result<()> {
-    let source = load(source.as_ref())?;
-    let data = encode(&source, mask, algorithm)?;
-    let path = output.as_ref();
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-    temp.write_all(&data)?;
-    temp.flush()?;
-    temp.persist_noclobber(path).map_err(|e| {
-        if e.error.kind() == std::io::ErrorKind::AlreadyExists {
-            Error::Exists
-        } else {
-            Error::Io
-        }
-    })?;
-    Ok(())
+    SeriesSelector::Strict.write_seg(source, mask, output, algorithm)
+}
+
+/// Export nonempty binary masks on one CT grid. Input order sets Segment
+/// Numbers starting at one. Masks may overlap and share the algorithm name.
+/// Output retains linkable source identifiers. Verify provenance first.
+pub fn write_segments(
+    source: impl AsRef<Path>,
+    masks: &[Volume],
+    output: impl AsRef<Path>,
+    algorithm: &str,
+) -> Result<()> {
+    crate::SeriesReader::default().write_segments(source, masks, output, algorithm)
+}
+
+impl SeriesSelector<'_> {
+    /// Export a binary mask referencing only the selected CT series.
+    /// As with [write_seg], verify provenance before exporting.
+    pub fn write_seg(
+        self,
+        source: impl AsRef<Path>,
+        mask: &Volume,
+        output: impl AsRef<Path>,
+        algorithm: &str,
+    ) -> Result<()> {
+        self.reader(false)
+            .write_seg(source, mask, output, algorithm)
+    }
+}
+
+impl crate::SeriesReader<'_> {
+    /// Export a mask using this reader's series and traversal settings.
+    pub fn write_seg(
+        self,
+        source: impl AsRef<Path>,
+        mask: &Volume,
+        output: impl AsRef<Path>,
+        algorithm: &str,
+    ) -> Result<()> {
+        self.write_segments(source, std::slice::from_ref(mask), output, algorithm)
+    }
+
+    /// Export multiple masks with this reader's CT selection. See [write_segments].
+    pub fn write_segments(
+        self,
+        source: impl AsRef<Path>,
+        masks: &[Volume],
+        output: impl AsRef<Path>,
+        algorithm: &str,
+    ) -> Result<()> {
+        let source = self.load(source.as_ref())?;
+        let data = encode(&source, masks, algorithm)?;
+        // Check the same nested metadata budget enforced on import before
+        // publishing a potentially large set of frame references.
+        crate::Dataset::parse(&data)?;
+        let path = output.as_ref();
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+        temp.write_all(&data)?;
+        temp.flush()?;
+        temp.persist_noclobber(path).map_err(|e| {
+            if e.error.kind() == std::io::ErrorKind::AlreadyExists {
+                Error::Exists
+            } else {
+                Error::Io
+            }
+        })?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -326,6 +322,7 @@ mod tests {
                 instance: "2.25.4".into(),
                 frame: Some(n),
                 lossy: false,
+                synthetic: false,
                 shape: [3, 1],
                 position: [0., 0., i as f64],
                 x: [1., 0., 0.],
@@ -339,7 +336,7 @@ mod tests {
         let mut mask = source.volume.clone();
         mask.voxels_mut()
             .copy_from_slice(&[1., 0., 1., 0., 1., 0., 1., 0., 1.]);
-        let bytes = encode(&source, &mask, "threshold").unwrap();
+        let bytes = encode(&source, std::slice::from_ref(&mask), "threshold").unwrap();
         let (d, _) = Dataset::parse(&bytes).unwrap();
         assert_eq!(d.uid(0x00080016).unwrap(), SEG);
         assert_eq!(d.bytes(0x7fe00010, b"OB").unwrap(), [0x55, 1]);
@@ -356,7 +353,10 @@ mod tests {
         }
         for thickness in [None, Some(0.), Some(2.)] {
             source.slices[1].thickness = thickness;
-            assert_eq!(encode(&source, &mask, "manual"), Err(Error::Geometry));
+            assert_eq!(
+                encode(&source, std::slice::from_ref(&mask), "manual"),
+                Err(Error::Geometry)
+            );
         }
     }
 }

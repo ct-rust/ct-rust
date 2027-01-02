@@ -12,7 +12,4 @@
     <summary>Read and write NIfTI volumes from the command line.</summary>
     <description>Generate synthetic CT data, inspect voxel statistics, normalize intensities and threshold 3D volumes. Includes the Windows x64 executable.</description>
   </metadata>
-  <files>
-    <file src="tools\**" target="tools" />
-  </files>
 </package>

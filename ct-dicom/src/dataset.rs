@@ -24,6 +24,8 @@ struct Element<'a> {
 }
 #[derive(Default)]
 pub(crate) struct Dataset<'a> {
+    /// Byte position of an enclosing item tag, for DICOMDIR record links.
+    pub item_offset: usize,
     elements: BTreeMap<u32, Element<'a>>,
     pub fragments: Vec<&'a [u8]>,
 }
@@ -70,6 +72,7 @@ fn header(bytes: &mut &[u8], implicit: bool) -> Result<([u8; 2], u32)> {
 }
 
 struct Parser {
+    file_start: usize,
     syntax: Syntax,
     remaining: usize,
 }
@@ -86,6 +89,9 @@ impl Parser {
     ) -> Result<Vec<Dataset<'a>>> {
         let mut items = Vec::new();
         while undefined || !bytes.is_empty() {
+            // Defined-length sequences may borrow only part of the file.
+            // Both addresses point into the same original input buffer.
+            let item_offset = bytes.as_ptr().addr() - self.file_start;
             let key = tag(bytes)?;
             let len = length(bytes)?;
             if key == SEQ_END && undefined && len == 0 {
@@ -95,11 +101,13 @@ impl Parser {
                 return Err(Error::Malformed);
             }
             self.charge()?;
-            items.push(if len == UNDEFINED {
+            let mut item = if len == UNDEFINED {
                 self.fields(bytes, depth, true)?
             } else {
                 self.fields(&mut block(bytes, len)?, depth, false)?
-            });
+            };
+            item.item_offset = item_offset;
+            items.push(item);
         }
         Ok(items)
     }
@@ -159,9 +167,12 @@ impl Parser {
                     if item == SEQ_END && n == 0 {
                         break;
                     }
-                    if item != ITEM || data.fragments.len() >= 32768 {
+                    if item != ITEM || (!data.fragments.is_empty() && n < 2) {
                         return Err(Error::Malformed);
                     }
+                    // A JPEG frame may occupy many items. Bound the aggregate
+                    // count with the file's parser budget, not the frame limit.
+                    self.charge()?;
                     data.fragments.push(block(bytes, n)?);
                 }
             } else if is_sequence {
@@ -194,6 +205,7 @@ impl<'a> Dataset<'a> {
             return Err(Error::Malformed);
         }
         let mut parser = Parser {
+            file_start: file.as_ptr().addr(),
             syntax: Syntax::Explicit,
             remaining: 500_000,
         };

@@ -20,6 +20,10 @@ fn element(out: &mut Vec<u8>, tag: u32, vr: &str, raw: &[u8]) {
 }
 
 fn slice(id: u32, series: u32, x: i32) -> Vec<u8> {
+    numbered_slice(id, series, x, None)
+}
+
+fn numbered_slice(id: u32, series: u32, x: i32, number: Option<&str>) -> Vec<u8> {
     let mut file = vec![0; 128];
     file.extend(b"DICM");
     let ct = "1.2.840.10008.5.1.4.1.1.2";
@@ -51,6 +55,11 @@ fn slice(id: u32, series: u32, x: i32) -> Vec<u8> {
         (0x00200052, "UI", "2.25.700"),
     ] {
         element(&mut file, tag, vr, value.as_bytes());
+        if tag == 0x0020000E
+            && let Some(number) = number
+        {
+            element(&mut file, 0x00200011, "IS", number.as_bytes());
+        }
     }
     element(&mut file, 0x00280002, "US", &1u16.to_le_bytes());
     element(&mut file, 0x00280004, "CS", b"MONOCHROME2");
@@ -78,6 +87,172 @@ fn slice(id: u32, series: u32, x: i32) -> Vec<u8> {
         .collect();
     element(&mut file, 0x7fe00010, "OW", &raw);
     file
+}
+
+#[test]
+fn mixed_series_listing_selection_and_seg_round_trip() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join("study");
+    fs::create_dir(&dir).unwrap();
+    fs::write(
+        dir.join("private-a"),
+        numbered_slice(2, 42, 13, Some("007")),
+    )
+    .unwrap();
+    fs::write(dir.join("private-z"), numbered_slice(1, 42, 10, Some("7"))).unwrap();
+    fs::write(dir.join("private-b"), numbered_slice(3, 43, 30, Some("-2"))).unwrap();
+    fs::write(dir.join("private-c"), numbered_slice(4, 44, 50, Some(""))).unwrap();
+    fs::create_dir(dir.join("nested")).unwrap();
+    fs::write(dir.join("nested/ignored"), b"not a file in the series").unwrap();
+    let call = |args: &[&str], code| {
+        let out = Command::new(env!("CARGO_BIN_EXE_ct-cli"))
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{args:?} {out:?}");
+        for output in [&out.stdout, &out.stderr] {
+            let text = String::from_utf8_lossy(output);
+            for private in ["SYNTHETIC", "2.25.", "private-"] {
+                assert!(!text.contains(private), "{text}");
+            }
+        }
+        if code != 0 {
+            assert!(out.stdout.is_empty());
+        }
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let listing = || call(&["series", "study", "--json"], 0);
+    let before = listing();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&before).unwrap(),
+        serde_json::json!([
+            {"series_number":-2,"unique_number":true,"kind":"classic","files":1,"shape":[3,2,1]},
+            {"series_number":7,"unique_number":true,"kind":"classic","files":2,"shape":[3,2,2]},
+            {"series_number":null,"unique_number":false,"kind":"classic","files":1,"shape":[3,2,1]}
+        ])
+    );
+    assert!(call(&["series", "study"], 0).contains("--series-from FILE"));
+    call(&["import", "study", "bad.nii"], 1);
+    call(&["import", "study", "bad.nii", "--series-number", "8"], 1);
+    call(&["import", "study", "scan.nii", "--series-number", "7"], 0);
+    let image = ct_nifti::read(root.join("scan.nii")).unwrap();
+    assert_eq!(image.shape(), [3, 2, 2]);
+    assert_eq!(image.geometry.affine[0], [0., 0., -3., -10.]);
+    call(
+        &["import", "study", "other.nii", "--series-number", "-2"],
+        0,
+    );
+    assert_eq!(
+        ct_nifti::read(root.join("other.nii"))
+            .unwrap()
+            .geometry
+            .affine[0][3],
+        -30.
+    );
+    call(
+        &[
+            "import",
+            "study",
+            "empty-number.nii",
+            "--series-from",
+            "study/private-c",
+        ],
+        0,
+    );
+    assert_eq!(
+        ct_nifti::read(root.join("empty-number.nii"))
+            .unwrap()
+            .geometry
+            .affine[0][3],
+        -50.
+    );
+    call(&["threshold", "scan.nii", "mask.nii", "--cutoff", "0"], 0);
+    call(
+        &[
+            "seg",
+            "study",
+            "mask.nii",
+            "region.dcm",
+            "--algorithm",
+            "ct threshold",
+            "--series-from",
+            "study/private-z",
+        ],
+        0,
+    );
+    fs::copy(root.join("region.dcm"), dir.join("private-seg")).unwrap();
+    assert_eq!(listing(), before);
+    call(
+        &[
+            "import-seg",
+            "study",
+            "region.dcm",
+            "restored.nii",
+            "--series-number",
+            "7",
+        ],
+        0,
+    );
+    assert!(
+        ct_nifti::read(root.join("restored.nii")).unwrap()
+            == ct_nifti::read(root.join("mask.nii")).unwrap()
+    );
+    call(
+        &[
+            "import-seg",
+            "study",
+            "region.dcm",
+            "bad.nii",
+            "--series-number",
+            "-2",
+        ],
+        1,
+    );
+    assert!(!root.join("bad.nii").exists());
+}
+
+#[test]
+fn repeated_numbers_require_a_member_and_inconsistent_metadata_fails() {
+    use ct_dicom::{SeriesSelector, list_series};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join("study");
+    fs::create_dir(&dir).unwrap();
+    let first = dir.join("first");
+    let second = dir.join("second");
+    fs::write(&first, numbered_slice(1, 42, 10, Some("3"))).unwrap();
+    fs::write(&second, numbered_slice(2, 43, 20, Some("3"))).unwrap();
+    let listing = list_series(&dir).unwrap();
+    assert_eq!(listing.len(), 2);
+    assert!(listing.iter().all(|s| !s.unique_number));
+    assert_eq!(
+        SeriesSelector::Number(3).read(&dir).err(),
+        Some(Error::AmbiguousSeries)
+    );
+    let selected = SeriesSelector::FromFile(&second).read(&dir).unwrap();
+    assert!(selected == ct_dicom::read(&second).unwrap());
+    let missing = root.join("not-in-study");
+    fs::write(&missing, numbered_slice(3, 43, 22, Some("3"))).unwrap();
+    assert_eq!(
+        SeriesSelector::FromFile(&missing).read(&dir).err(),
+        Some(Error::SeriesNotFound)
+    );
+    fs::write(&second, numbered_slice(2, 42, 20, Some("4"))).unwrap();
+    assert_eq!(list_series(&dir), Err(Error::Series));
+    assert_eq!(
+        SeriesSelector::Number(3).read(&dir).err(),
+        Some(Error::Series)
+    );
+    fs::copy(&first, &second).unwrap();
+    assert_eq!(list_series(&dir), Err(Error::Series));
+    fs::write(&second, b"broken").unwrap();
+    assert_eq!(list_series(&dir), Err(Error::Malformed));
+    assert_eq!(
+        SeriesSelector::Number(3).read(&dir).err(),
+        Some(Error::Malformed)
+    );
 }
 
 #[test]
@@ -222,3 +397,6 @@ fn seg_references_are_retained_and_masks_must_match() {
     assert_eq!(save(&mask, "manual"), Err(Error::Exists));
     assert_eq!(seg, fs::read(output).unwrap());
 }
+
+#[path = "support/media.rs"]
+mod media;

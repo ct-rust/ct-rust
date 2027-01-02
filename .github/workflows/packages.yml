@@ -19,34 +19,29 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
-        with:
-          python-version: '3.13'
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
           toolchain: stable
           targets: ${{ matrix.target }}
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - name: Build and smoke test
-        shell: bash
+      - name: Build, smoke test and package
+        run: cargo xtask release-build ${{ matrix.key }}
+      - name: Install and test the local Homebrew tap
+        if: matrix.key == 'mac_intel'
         env:
-          TARGET: ${{ matrix.target }}
-          KEY: ${{ matrix.key }}
+          HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
-          set -euo pipefail
-          cargo build --locked --release -p ct --target "$TARGET"
-          command="target/$TARGET/release/ct"
-          # As in HL7 Rust, build both Mac architectures on available Intel runners.
-          if [[ "$KEY" == mac_arm ]]; then
-            file "$command" | grep -F arm64
-          else
-            "$command" fake --shape 4,5,6
-            "$command" info phantom.nii.gz
-          fi
-          python bin/package "$KEY"
-      - if: runner.os == 'Windows'
-        run: choco pack target/chocolatey/ct.nuspec --output-directory target/dist
+          cargo xtask homebrew-local
+          brew tap ct-rust/tap "$PWD/target/homebrew-local"
+          brew install ct-rust/tap/ct
+          brew test ct-rust/tap/ct
+      - name: Install the local Chocolatey package
+        if: runner.os == 'Windows'
+        run: choco install ct --yes --source "${{ github.workspace }}\target\dist"
+      - name: Check the Chocolatey shim
+        if: runner.os == 'Windows'
+        run: ct --version
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: package-${{ matrix.key }}
@@ -61,16 +56,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: stable
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: package-*
           merge-multiple: true
           path: target/dist
       - run: |
-          bin/package manifests
-          bin/test-packages
-          python3 -m json.tool target/dist/ct.json
-          (cd target/dist && sha256sum --check SHA256SUMS)
+          cargo xtask package manifests
+          cargo xtask test-packages
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: release
@@ -78,12 +74,10 @@ jobs:
       - name: Test the signed APT repository with an ephemeral key
         run: |
           docker pull docker.io/library/debian:bookworm-slim
-          CONTAINER_ENGINE=docker bin/test-apt
+          CONTAINER_ENGINE=docker cargo test-apt
       - name: Attach packages to the tagged release
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(jq -r .version target/dist/ct.json)
-          test "$GITHUB_REF_NAME" = "ct-v$version"
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes target/dist/*
+          cargo xtask publish-release

@@ -5,15 +5,38 @@
 The [pure Rust requirement](spec/index.md#pure-rust-requirement) applies
 to new work and existing implementations. The [viewer UI/UX exception](spec/index.md#viewer-uiux)
 allows SvelteKit 3, TypeScript 7.1 and LilyDesignSystem. Keep the current
-viewer stack and its display tests. The seven crates use Rust.
-The locked, all-feature Cargo graph declares no native `links` packages.
-That check alone cannot detect every foreign dependency or build step.
+viewer stack and its display tests. The seven product crates and private
+[xtask](xtask/src/main.rs) use Rust.
 
-| Priority | Current use | Recommended Rust rewrite and acceptance check | Effort |
-| --- | --- | --- | --- |
-| P0 | Python in `bin/test-nibabel` and `bin/test-dicom` drives scientific libraries and native converters in CI. | Port fixture generation and assertions to Rust integration tests. Keep independently derived expected bytes, affines, voxel values and source references to catch errors shared by readers and writers. Cover the small SEG discrepancy. Remove Python and converter setup from CI once coverage is preserved. | Medium |
-| P0 | Python in `bin/package` and `bin/test-packages` builds and verifies releases. | Create a Rust `xtask` for archives, manifests, checksums and package tests. Select pure Rust compression backends. Verify binaries, permissions and hashes for all five targets, then remove Python setup and JSON checks from the workflow. | Medium |
-| P1 | Shell scripts and Make targets coordinate CI, APT and Pages. | Move orchestration into the same Rust tool. Check signed repository installation and Pages export with temporary local repositories. Keep required distribution metadata such as the Homebrew formula generated from Rust. | Medium |
+- [x] P0. Replace Python fixtures and scientific library comparisons with
+  [Rust integration tests](ct-cli/tests/interop.rs). Use a separate DICOM
+  reader for SEG metadata, exact expected bits, independent NIfTI byte
+  offsets and analytic predictions for resampling and region statistics.
+- [x] P0. Generate and verify all five release targets, both Debian archives,
+  Chocolatey, Scoop and Homebrew with [Rust packaging](xtask/src/package.rs).
+  Use the Rust backend for DEFLATE. Remove Python from both workflows.
+- [x] P0. Provide a local [Homebrew tap](https://docs.brew.sh/Taps) for
+  checkout installs before a public tap exists. Exercise tap, install,
+  and formula tests with a local archive. Prepare the public formula
+  separately and check its release dependencies before publication.
+- [ ] Confirm `brew install` and `brew test` in the macOS Packages job.
+  The isolated local tap passed `brew readall` and `brew fetch`. Its
+  downloaded binary passed the formula's smoke test. The local sandbox
+  denied Homebrew's installation socket. Verify the public tap from a
+  clean install after publishing the matching archives and formula.
+- [x] P1. Move CI, APT and Pages orchestration into Rust. Keep Make targets
+  as command aliases. Verify the Pages bundle and use the optional Rust
+  OpenPGP library for disposable APT signing keys.
+- [ ] Confirm the signed Debian installation in the Packages workflow.
+  Local signature verification passed. The local container socket was
+  unavailable. Confirm installation on Windows with Chocolatey as well.
+
+Production APT signing still delegates to the operator's GnuPG keyring.
+The test signer avoids that dependency. For a fully Rust production
+signing path, evaluate a Rust OpenPGP provider that supports the existing
+key storage and hardware-backed signing workflow without exporting
+private keys. Verify both signatures with APT before replacing the signer.
+The work depends on the deployment's key provider.
 
 For each new Rust dependency, inspect enabled features, build scripts and the
 target-specific dependency graph. Prefer an existing pure Rust crate when
@@ -33,9 +56,17 @@ large the selected region was or what intensities it contained.
 | [3D Slicer DICOM](https://slicer.readthedocs.io/en/latest/user_guide/modules/dicom.html) organizes instances by series. [dcm2niix](https://github.com/rordenlab/dcm2niix) provides broad DICOM conversion. | Highest priority. Import a narrow, testable subset into the existing volume type. Expand format coverage with pure Rust codecs. Never infer slice order from filenames. |
 | [OHIF multiplanar reconstruction](https://docs.ohif.org/user-guide/viewer/mpr/) and [Weasis projections](https://weasis.org/en/tutorials/mip/) demonstrate views through a volume and across contiguous slices. | High value with modest implementation cost. Start with three voxel planes and bounded projections. Avoid anatomical labels until we can resample into patient axes. |
 | [Slicer segment statistics](https://slicer.readthedocs.io/en/latest/user_guide/modules/segmentstatistics.html) combines mask size with intensity statistics. | Close the loop on threshold masks. Check registration, measure intensity variation and account for voxel volume. Offer JSON for repeatable experiments. |
+| [3D Slicer Islands](https://slicer.readthedocs.io/en/latest/user_guide/modules/segmenteditor.html#islands) lets users isolate connected regions in a mask. | A threshold can select several disconnected objects. Support a bounded intensity range and isolate regions by face connectivity before measuring or exporting. Apply the same filtering to imported binary SEG masks. |
+| [Slicer segment statistics](https://slicer.readthedocs.io/en/latest/user_guide/modules/segmentstatistics.html) reports the centroid in RAS coordinates. [Crop Volume](https://slicer.readthedocs.io/en/latest/user_guide/modules/cropvolume.html) extracts a region of interest. | Locate a mask without loading the intensity scan. Crop the image and mask to the same voxel bounds, retaining their coded spatial transforms and original samples. |
+| ITK supports [placing a region on a destination grid](https://docs.itk.org/projects/doxygen/en/stable/classitk_1_1PasteImageFilter.html) and [measuring segmentation overlap](https://docs.itk.org/projects/doxygen/en/stable/classitk_1_1LabelOverlapMeasuresImageFilter.html). | Restore cropped binary masks on the source grid before SEG export. Compare masks by exact voxel counts and Dice and Jaccard scores, with an optional mask of changed voxels. |
 
 ## Implemented priorities
 
+- [x] Make both CLI entry points print help successfully with no arguments.
+  Test the synthetic workflow printed by help, give every subcommand an
+  example and document input and output formats.
+- [x] Support `info --json` alongside `measure --json`. Reject invalid numeric
+  options before file I/O and report slice bounds for the selected plane.
 - [x] P0. Add optional `ct-dicom` and `ct import` for single-frame classic CT
   Part 10 files using native Explicit VR Little Endian. Validate series,
   geometry, stored bits and per-slice scaling. Reject mixed, duplicate,
@@ -53,9 +84,9 @@ large the selected region was or what intensities it contained.
 - [CLI integration tests](ct-cli/tests/import.rs) cover shuffled filenames,
   sagittal slices, signed 12-bit storage, per-slice scaling, NIfTI geometry,
   projected pixels, mask statistics and rejection without partial output.
-- [Independent checks](bin/test-nibabel) use a second fixture generator,
-  oblique unsigned 16-bit slices, NiBabel for output geometry and NumPy for
-  statistics. Run with `uv run --with nibabel python bin/test-nibabel`.
+- [Independent checks](ct-cli/tests/interop.rs) cover oblique unsigned
+  16-bit slices, output geometry, scaling and sample statistics. Run
+  `cargo test --locked -p ct-cli --test interop`.
 - [Viewer tests](ct-rust.github.io/tests/viewer.mjs) exercise the same three
   storage planes and nine-slice projections on the seeded phantom.
 - These are synthetic software tests. Real-world scanner interoperability
@@ -63,35 +94,95 @@ large the selected region was or what intensities it contained.
 
 ## Follow-up implementation
 
+- [x] Support several binary segments in one DICOM SEG. Preserve overlap
+  and use [Segment Numbers](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.8.20.2.4.html)
+  and [per-frame references](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.8.20.3.html)
+  independent of sequence order. Add `seg --add-mask`, `segments --json`
+  without labels or identifiers and `import-seg --segment-number`.
+  Verify sparse, interleaved, odd-sized frames and overlapping masks
+  with an independent Rust reader. Reject ambiguous requests and invalid
+  references even in unselected segments.
+
+- [x] Generate a [classic CT](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.8.2.html)
+  file set with DICOMDIR using `ct fake --dicom DIR`. Use only the seeded
+  phantom, create fresh UIDs and carry the [Synthetic Data flag](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.12.html)
+  into derived SEG. Verify the index, pixel encoding and references with
+  an independent Rust reader and the complete CLI workflow.
+
+- [x] Support opt-in [recursive discovery](https://slicer.readthedocs.io/en/latest/user_guide/modules/dicom.html)
+  and direct DICOMDIR input for series listing, CT import and SEG.
+  Follow the [directory record links](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_F.3.2.2.html)
+  and validate [File IDs](https://dicom.nema.org/medical/dicom/current/output/chtml/part10/sect_8.2.html),
+  referenced objects and transfer syntaxes. Test nested, shuffled and
+  missing files, invalid references, directory links and traversal limits.
+
+- [x] Add `ct series` for mixed DICOM directories. Group CT instances by
+  [Series Instance UID](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.7.3.html)
+  without printing identifiers or filenames. Select a series for import
+  and SEG by unique Series Number or a known member file. Keep unfiltered
+  conversion strict. Test ambiguous numbers and missing members.
+
+- [x] Add `ct uncrop-mask` using the original bounding mask and margin.
+  Verify both coded transforms and reject mismatched crops before writing.
+  Add `ct compare` with JSON and difference output. Test edited crops,
+  empty masks, clipped margins and SEG round trips. Check all 65,536
+  pairs of binary 2 × 2 × 2 masks against independent bit operations.
+
+- [x] Add `ct locate` for mask bounds and centroid, including RAS millimetres
+  when calibrated. Add `ct crop` with a clipped voxel margin. Verify both
+  [NIfTI transforms](https://github.com/NIFTI-Imaging/nifti_clib/blob/master/niftilib/nifti1.h)
+  independently, including reflected axes, shear and nonzero origins.
+
+- [x] Add inclusive `threshold --upper` and `ct islands` for selecting
+  the largest region, a seeded region or all regions of a minimum size.
+  Preserve geometry and test six-neighbour connectivity, ties, invalid
+  seeds, empty outputs and integration with measurement and SEG. Check
+  all 256 binary 2 × 2 × 2 masks and the seeded phantom example.
+
 - [x] P2. Add implicit VR, classic and [Enhanced CT](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_A.38.html),
   shared and per-frame transforms, RLE Lossless and JPEG Lossless Process 14.
   [dicom-pixeldata](https://docs.rs/dicom-pixeldata/latest/dicom_pixeldata/)
   offers broader codec support. It was unavailable in the offline build.
   This version uses `jpeg-decoder` with a bounded Part 10 reader and
   [DICOM RLE](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/chapter_G.html)
-  decoder. Require one fragment per frame and reject unsupported syntaxes.
+  decoder. Require one fragment per RLE frame and reject unsupported syntaxes.
 - [x] P2. Add isotropic RAS+ resampling with linear interpolation for CT
   and nearest neighbour for labels. Compare oblique, tilted, anisotropic
-  data with SciPy and test reflected axes and singular transforms.
+  data with an analytic ramp and test reflected axes and singular transforms.
 - [x] P3. Define the [metadata policy](spec/index.md#dicom-seg-metadata-policy)
   and export one [binary segment](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.8.20.2.html)
   with [source references](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_A.51.5.html).
   Retain original frame numbers after sorting. Reject masks on other grids.
 - [x] Exercise eight classic and Enhanced CT input combinations, including
   per-frame scaling, and test malformed sequences and padding rejection in
-  [bin/test-dicom](bin/test-dicom). Compare three classic series with GDCM
-  through SimpleITK. Check binary SEG packing across frame boundaries.
+  [the Rust suite](ct-cli/tests/interop.rs). Verify three classic series
+  against known values and binary SEG packing across frame boundaries.
 - [ ] Resolve the [small SEG readback discrepancy](spec/index.md#reader-compatibility).
   SimpleITK 2.6.0 agrees for both 32 × 32 × 3 masks and drops the last five
-  selected voxels in a 5 × 3 × 3 mask. NumPy confirms the encoded bits.
+  selected voxels in a 5 × 3 × 3 mask. The independent Rust readback
+  confirms all 37 selected voxels.
   Preserve contiguous frame packing while investigating consumer support.
-- [ ] Replace the pending dcm2niix and pydicom comparisons in
+- [x] Replace the pending dcm2niix and pydicom comparisons in
   [CI](.github/workflows/ci.yml) with independent Rust checks for image
   geometry, intensity calibration, SEG pixel data and frame references.
+- [x] Add classic and Enhanced JPEG Lossless fixtures split across fragments.
+  Stream frames with empty or populated Basic Offset Tables. Validate
+  Extended Offset Tables for single-fragment frames and reject malformed
+  boundaries without creating output. Keep RLE to one fragment per frame.
+- [x] Read a single binary SEG against the original CT series with
+  `ct import-seg`. Verify references and geometry, map reordered or sparse
+  frames to the source grid and test the final partial byte. Inspect masks
+  with `ct window --mask` in all planes and preview a synthetic threshold
+  overlay in the documentation viewer.
 - [ ] Before adding more codecs, expand the independent corpus with
-  multi-fragment, JPEG-LS and JPEG 2000 fixtures. Test SEG round trips in
-  a viewer against the referenced images. Keep network archive access and
-  diagnostic automation outside this local research toolkit.
+  JPEG-LS and JPEG 2000 fixtures. Assess [pure_jpegls](https://docs.rs/pure_jpegls/latest/jpegls/)
+  and [j2k-native](https://docs.rs/j2k-native/latest/j2k_native/) for exact
+  12–16 bit samples, bounded memory, fragment handling and portability.
+  Neither crate is in the local cache. Defer enabling either syntax until
+  a Rust decoder passes the corpus. Do not add a native codec fallback.
+- [ ] Check exported SEG in an independent viewer with the referenced
+  images. Keep network archive access and diagnostic automation outside
+  this local research toolkit.
 
 ## Implementation references
 

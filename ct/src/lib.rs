@@ -1,4 +1,5 @@
-//! CT volume tools with optional DICOM import and SEG export, NIfTI, processing, synthetic data and CLI features.
+//! CT volume tools with optional DICOM CT import, binary SEG reading and writing, NIfTI, processing, synthetic data and CLI features.
+//! Enable both `dicom` and `fake` for `ct::dicom::write_phantom`.
 //!
 //! For a smaller library build, disable defaults and enable just the features you use.
 //! ```

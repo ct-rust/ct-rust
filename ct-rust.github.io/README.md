@@ -16,8 +16,12 @@ The viewer reads 41 planes of 128 × 128 signed little-endian 16-bit values.
 It fetches only the included phantom. Regenerate it in the Rust workspace
 with `cargo run --locked -p ct-fake --example preview`. Plane, projection and window
 controls update both the display and the shell example. Projections
-combine nine contiguous slices before windowing. The viewer preserves
-storage order and accepts no uploaded files.
+combine nine contiguous slices before windowing. Choose **≥ 300 HU** or
+**300–700 HU** under Highlight to tint pixels orange when any corresponding
+sample meets the selected limits. The example then includes `ct threshold`
+and `ct window --mask`. The viewer preserves storage order and accepts no
+uploaded files. The separate `ct islands` example uses Rust to isolate the
+insert at (90, 37, 20) from the line pattern.
 
 ## Publication
 

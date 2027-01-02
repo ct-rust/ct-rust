@@ -1,0 +1,35 @@
+[package]
+name = "xtask"
+description = "Local build, test, packaging and documentation commands for CT Rust"
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+edition.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "1"
+ar = "0.9"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+serde_json = "1"
+sha2 = "0.11"
+tar = { version = "0.4", default-features = false }
+time = { version = "0.3", features = ["formatting"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+hex = "0.4"
+tempfile = "3"
+
+[features]
+apt-test = ["dep:pgp", "dep:rand"]
+
+[dependencies.pgp]
+version = "0.23.1"
+default-features = false
+optional = true
+
+[dependencies.rand]
+version = "0.10"
+optional = true

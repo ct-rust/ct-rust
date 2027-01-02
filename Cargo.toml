@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["ct", "ct-core", "ct-dicom", "ct-nifti", "ct-process", "ct-fake", "ct-cli"]
+members = ["ct", "ct-core", "ct-dicom", "ct-nifti", "ct-process", "ct-fake", "ct-cli", "xtask"]
 
 [workspace.package]
 version = "0.1.0"

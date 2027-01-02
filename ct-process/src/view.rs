@@ -81,9 +81,66 @@ pub fn window_slab(
     Ok(pixels)
 }
 
+/// Render an RGB preview with an orange tint on the selected region.
+/// Mask coverage is the union across the slab for every intensity projection.
+pub fn window_overlay(
+    volume: &Volume,
+    mask: &Volume,
+    plane: Plane,
+    range: Range<usize>,
+    projection: Projection,
+    center: f32,
+    width: f32,
+) -> Result<Vec<u8>, Error> {
+    if volume.shape() != mask.shape() || volume.geometry != mask.geometry {
+        return Err(Error::GridMismatch);
+    }
+    if mask.voxels().iter().any(|&v| v != 0. && v != 1.) {
+        return Err(Error::InvalidMask);
+    }
+    let gray = window_slab(volume, plane, range.clone(), projection, center, width)?;
+    let coverage = window_slab(mask, plane, range, Projection::Max, 1., 1.)?;
+    let mut rgb = Vec::with_capacity(gray.len() * 3);
+    for (value, selected) in gray.into_iter().zip(coverage) {
+        rgb.extend(if selected == 0 {
+            [value; 3]
+        } else {
+            [255, 112, 48].map(|channel| value.midpoint(channel))
+        });
+    }
+    Ok(rgb)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn overlay_uses_any_mask_hit_even_for_min_and_mean() {
+        let v = Volume::new([2, 2, 2], vec![100.; 8]).unwrap();
+        let mut mask = Volume::new([2, 2, 2], vec![0.; 8]).unwrap();
+        mask.voxels_mut()[5] = 1.; // (1,0,1)
+        let render = |mask: &Volume, plane, projection| {
+            window_overlay(&v, mask, plane, 0..2, projection, 128., 256.)
+        };
+        for (plane, pixel) in [(Plane::Xy, 1), (Plane::Xz, 3), (Plane::Yz, 2)] {
+            for mode in [Projection::Min, Projection::Mean, Projection::Max] {
+                let mut expected = [100; 12];
+                expected[pixel * 3..pixel * 3 + 3].copy_from_slice(&[177, 106, 74]);
+                assert_eq!(render(&mask, plane, mode).unwrap(), expected);
+            }
+        }
+        mask.voxels_mut()[0] = 0.5;
+        assert_eq!(
+            render(&mask, Plane::Xy, Projection::Max),
+            Err(Error::InvalidMask)
+        );
+        mask.geometry.affine[0][3] = 10.;
+        assert_eq!(
+            render(&mask, Plane::Xy, Projection::Max),
+            Err(Error::GridMismatch)
+        );
+    }
+
     #[test]
     fn axes_and_slabs() {
         let v = Volume::new([3, 2, 2], (0..12).map(|i| i as f32).collect()).unwrap();

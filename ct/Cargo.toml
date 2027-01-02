@@ -23,7 +23,7 @@ default = ["dicom", "nifti", "process", "fake", "cli"]
 dicom = ["dep:ct-dicom"]
 nifti = ["dep:ct-nifti"]
 process = ["dep:ct-process"]
-fake = ["dep:ct-fake"]
+fake = ["dep:ct-fake", "ct-dicom?/fake"]
 cli = ["dep:ct-cli"]
 
 [dependencies]

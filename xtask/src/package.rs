@@ -1,0 +1,582 @@
+//! Reproducible archives and release metadata.
+use anyhow::{Context, Result, ensure};
+use flate2::{Compression, read::GzDecoder, write::GzEncoder};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::{Cursor, Read, Write},
+    path::Path,
+    process::Command,
+};
+use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const DIST: &str = "target/dist";
+pub const ARCHES: [&str; 2] = ["amd64", "arm64"];
+const LICENSE: &[u8] = include_bytes!("../../LICENSE.md");
+const TARGETS: [(&str, &str); 5] = [
+    ("mac_arm", "aarch64-apple-darwin"),
+    ("mac_intel", "x86_64-apple-darwin"),
+    ("linux_arm", "aarch64-unknown-linux-musl"),
+    ("linux_intel", "x86_64-unknown-linux-musl"),
+    ("windows", "x86_64-pc-windows-gnu"),
+];
+fn base() -> String {
+    format!("https://github.com/ct-rust/ct-rust/releases/download/ct-v{VERSION}")
+}
+pub fn digest(b: &[u8]) -> String {
+    hex::encode(Sha256::digest(b))
+}
+fn archive(target: &str) -> String {
+    let ext = if target.contains("windows") {
+        "zip"
+    } else {
+        "tar.gz"
+    };
+    format!("ct-{VERSION}-{target}.{ext}")
+}
+pub fn deb_name(arch: &str) -> String {
+    format!("ct_{VERSION}_{arch}.deb")
+}
+fn template(name: &str) -> Result<String> {
+    Ok(fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../packaging")
+            .join(name),
+    )?
+    .replace("\r\n", "\n")
+    .replace("$version", VERSION))
+}
+pub fn control(arch: &str) -> Result<String> {
+    Ok(template("apt/control.in")?.replace("$arch", arch))
+}
+
+fn tarball(files: &[(&str, &[u8], u32)]) -> Result<Vec<u8>> {
+    let mut tar = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::default()));
+    for &(name, bytes, mode) in files {
+        let mut h = tar::Header::new_ustar();
+        h.set_size(bytes.len() as u64);
+        h.set_mode(mode);
+        h.set_uid(0);
+        h.set_gid(0);
+        h.set_mtime(0);
+        tar.append_data(&mut h, name, bytes)?;
+    }
+    Ok(tar.into_inner()?.finish()?)
+}
+fn deb(arch: &str, binary: &[u8]) -> Result<Vec<u8>> {
+    let mut builder = ar::Builder::new(Vec::new());
+    let metadata = tarball(&[("control", control(arch)?.as_bytes(), 0o644)])?;
+    let data = tarball(&[
+        ("usr/bin/ct", binary, 0o755),
+        ("usr/share/doc/ct/copyright", LICENSE, 0o644),
+    ])?;
+    for (name, bytes) in [
+        ("debian-binary", &b"2.0\n"[..]),
+        ("control.tar.gz", &metadata),
+        ("data.tar.gz", &data),
+    ] {
+        let mut h = ar::Header::new(name.as_bytes().to_vec(), bytes.len() as u64);
+        h.set_mode(0o100644);
+        builder.append(&h, bytes)?;
+    }
+    Ok(builder.into_inner()?)
+}
+fn zip_bytes(files: &[(&str, &[u8])]) -> Result<Vec<u8>> {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    for &(name, b) in files {
+        zip.start_file(
+            name,
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
+        )?;
+        zip.write_all(b)?;
+    }
+    Ok(zip.finish()?.into_inner())
+}
+fn nupkg(binary: &[u8], archive: &str) -> Result<Vec<u8>> {
+    let verification = format!(
+        "Extract ct.exe from {}/{archive}\nCompare its SHA-256 with {}\n",
+        base(),
+        digest(binary)
+    );
+    zip_bytes(&[
+        (
+            "_rels/.rels",
+            include_bytes!("../../packaging/chocolatey/relationships.xml"),
+        ),
+        (
+            "[Content_Types].xml",
+            include_bytes!("../../packaging/chocolatey/content-types.xml"),
+        ),
+        (
+            "package/services/metadata/core-properties/nuget.psmdcp",
+            template("chocolatey/properties.xml.in")?.as_bytes(),
+        ),
+        ("ct.nuspec", template("chocolatey/ct.nuspec.in")?.as_bytes()),
+        ("tools/ct.exe", binary),
+        ("tools/LICENSE.txt", LICENSE),
+        ("tools/VERIFICATION.txt", verification.as_bytes()),
+    ])
+}
+pub fn build(key: &str) -> Result<()> {
+    let dir = Path::new(DIST);
+    fs::create_dir_all(dir)?;
+    let (_, target) = TARGETS
+        .iter()
+        .find(|(k, _)| *k == key)
+        .context("expected mac_arm, mac_intel, linux_arm, linux_intel or windows")?;
+    let exe = if key == "windows" { "ct.exe" } else { "ct" };
+    let path = format!("target/{target}/release/{exe}");
+    let binary = fs::read(&path).with_context(|| format!("build {path} first"))?;
+    let name = archive(target);
+    if key == "windows" {
+        fs::write(
+            dir.join(&name),
+            zip_bytes(&[("ct.exe", &binary), ("LICENSE.md", LICENSE)])?,
+        )?;
+        fs::write(
+            dir.join(format!("ct.{VERSION}.nupkg")),
+            nupkg(&binary, &name)?,
+        )?;
+    } else {
+        fs::write(
+            dir.join(name),
+            tarball(&[("ct", &binary, 0o755), ("LICENSE.md", LICENSE, 0o644)])?,
+        )?;
+        if key.starts_with("linux") {
+            let arch = if key == "linux_arm" { "arm64" } else { "amd64" };
+            fs::write(dir.join(deb_name(arch)), deb(arch, &binary)?)?;
+        }
+    }
+    Ok(())
+}
+fn sums(dir: &Path) -> Result<String> {
+    let mut names = TARGETS.map(|(_, t)| archive(t)).to_vec();
+    names.extend(ARCHES.map(deb_name));
+    names.extend([
+        "ct.rb".into(),
+        "ct.json".into(),
+        format!("ct.{VERSION}.nupkg"),
+    ]);
+    names.sort();
+    let mut out = String::new();
+    for name in names {
+        let bytes = fs::read(dir.join(&name)).with_context(|| format!("missing {name}"))?;
+        out.push_str(&format!("{}  {name}\n", digest(&bytes)));
+    }
+    Ok(out)
+}
+fn manifest(dir: &Path, src: &str) -> Result<String> {
+    let mut text = template(src)?;
+    if text.contains("$sources") {
+        text = text.replace("$sources", template("homebrew/release.rb.in")?.trim_end());
+    }
+    text = text.replace("$base", &base());
+    for (key, target) in TARGETS {
+        let placeholder = format!("${key}");
+        if !text.contains(&placeholder) {
+            continue;
+        }
+        let name = archive(target);
+        let hash = digest(&fs::read(dir.join(&name))?);
+        text = text
+            .replace(&format!("{placeholder}_hash"), &hash)
+            .replace(&placeholder, &name);
+    }
+    ensure!(!text.contains('$'), "unresolved placeholder in {src}");
+    Ok(text)
+}
+pub fn manifests() -> Result<()> {
+    let dir = Path::new(DIST);
+    for (src, dest) in [
+        ("homebrew/ct.rb.in", "ct.rb"),
+        ("scoop/ct.json.in", "ct.json"),
+    ] {
+        fs::write(dir.join(dest), manifest(dir, src)?)?;
+    }
+    fs::write(dir.join("SHA256SUMS"), sums(dir)?)?;
+    Ok(())
+}
+
+// The local formula must work with spaces, non-ASCII and special URL or
+// manifest characters in a checkout path. Preserve path separators only.
+fn file_url(path: &Path) -> Result<String> {
+    use std::fmt::Write;
+    ensure!(path.is_absolute(), "expected an absolute archive path");
+    let mut url = String::from("file://");
+    for b in path.to_str().context("archive path must be UTF-8")?.bytes() {
+        if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
+            url.push(char::from(b));
+        } else {
+            write!(url, "%{b:02X}")?;
+        }
+    }
+    Ok(url)
+}
+
+/// Build a host-only tap. Keep its absolute URLs out of release artifacts.
+pub fn homebrew_local() -> Result<()> {
+    ensure!(
+        cfg!(any(target_os = "macos", target_os = "linux")),
+        "Homebrew requires macOS or Linux"
+    );
+    crate::cargo(&[
+        "build",
+        "--release",
+        "--locked",
+        "-p",
+        "ct",
+        "--target-dir",
+        "target",
+    ])?;
+    let binary = fs::read("target/release/ct")?;
+    let bytes = tarball(&[("ct", &binary, 0o755), ("LICENSE.md", LICENSE, 0o644)])?;
+    let hash = digest(&bytes);
+    let archives = Path::new("target/homebrew-archives");
+    fs::create_dir_all(archives)?;
+    let archive = archives
+        .canonicalize()?
+        .join(format!("ct-{VERSION}-{hash}.tar.gz"));
+    fs::write(&archive, &bytes)?;
+    let url = file_url(&archive)?;
+    let sources = format!("  url \"{url}\"\n  sha256 \"{hash}\"");
+    let formula = template("homebrew/ct.rb.in")?.replace("$sources", &sources);
+    let tap = Path::new("target/homebrew-local");
+    if !tap.join(".git").is_dir() {
+        ensure!(
+            !tap.exists(),
+            "expected a new directory at {}",
+            tap.display()
+        );
+        crate::run(Command::new("git").args(["init", "-b", "main"]).arg(tap))?;
+    }
+    commit_formula(tap, &formula, true)?;
+    println!(
+        "For an isolated Homebrew test with no existing ct-rust/tap:\nbrew tap ct-rust/tap \"$PWD/target/homebrew-local\"\nbrew install ct-rust/tap/ct\nbrew test ct-rust/tap/ct"
+    );
+    Ok(())
+}
+
+fn commit_formula(tap: &Path, formula: &str, local: bool) -> Result<()> {
+    let git = || {
+        let mut cmd = Command::new("git");
+        cmd.current_dir(tap);
+        cmd
+    };
+    let status = git().args(["status", "--porcelain"]).output()?;
+    ensure!(
+        status.status.success() && status.stdout.is_empty(),
+        "save changes in {} before rebuilding",
+        tap.display()
+    );
+    fs::create_dir_all(tap.join("Formula"))?;
+    let path = tap.join("Formula/ct.rb");
+    ensure!(!tap.join("Formula").is_symlink() && !path.is_symlink());
+    if fs::read_to_string(&path).ok().as_deref() != Some(formula) {
+        fs::write(&path, formula)?;
+        crate::run(git().args(["add", "Formula/ct.rb"]))?;
+        let mut cmd = git();
+        if local {
+            cmd.args([
+                "-c",
+                "user.name=CT Rust local build",
+                "-c",
+                "user.email=ct@localhost",
+                "-c",
+                "commit.gpgsign=false",
+            ]);
+        }
+        crate::run(cmd.args([
+            "commit",
+            "-m",
+            &format!("Update CT Rust formula for {VERSION}"),
+        ]))?;
+    }
+    Ok(())
+}
+
+fn unzip(bytes: &[u8], name: &str) -> Result<Vec<u8>> {
+    let mut zip = ZipArchive::new(Cursor::new(bytes))?;
+    let mut out = vec![];
+    zip.by_name(name)?.read_to_end(&mut out)?;
+    Ok(out)
+}
+fn untar(bytes: &[u8], name: &str, mode: u32) -> Result<Vec<u8>> {
+    let mut tar = tar::Archive::new(GzDecoder::new(bytes));
+    for entry in tar.entries()? {
+        let mut entry = entry?;
+        if entry.path()?.as_ref() == Path::new(name) {
+            ensure!(
+                entry.header().entry_type().is_file() && entry.header().mode()? == mode,
+                "wrong mode for {name}"
+            );
+            let mut out = vec![];
+            entry.read_to_end(&mut out)?;
+            return Ok(out);
+        }
+    }
+    anyhow::bail!("missing {name}")
+}
+pub fn check_deb(bytes: &[u8], arch: &str) -> Result<Vec<u8>> {
+    let mut ar = ar::Archive::new(bytes);
+    let mut read = |name: &str| -> Result<Vec<u8>> {
+        let mut entry = ar.next_entry().context("missing deb member")??;
+        ensure!(
+            entry.header().identifier() == name.as_bytes(),
+            "expected {name}"
+        );
+        let mut buf = vec![];
+        entry.read_to_end(&mut buf)?;
+        Ok(buf)
+    };
+    ensure!(read("debian-binary")? == b"2.0\n");
+    let fields = untar(&read("control.tar.gz")?, "control", 0o644)?;
+    ensure!(fields == control(arch)?.as_bytes());
+    let data = read("data.tar.gz")?;
+    ensure!(untar(&data, "usr/share/doc/ct/copyright", 0o644)? == LICENSE);
+    untar(&data, "usr/bin/ct", 0o755)
+}
+pub fn verify() -> Result<()> {
+    let dir = Path::new(DIST);
+    ensure!(
+        fs::read_to_string(dir.join("SHA256SUMS"))? == sums(dir)?,
+        "release checksum mismatch"
+    );
+    let rb = checked_formula(dir)?;
+    for (key, target) in TARGETS {
+        let name = archive(target);
+        let bytes = fs::read(dir.join(&name))?;
+        let url = format!("{}/{name}", base());
+        let hash = digest(&bytes);
+        if key == "windows" {
+            let scoop: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("ct.json"))?)?;
+            let win = &scoop["architecture"]["64bit"];
+            ensure!(
+                scoop["version"] == VERSION
+                    && scoop["bin"] == "ct.exe"
+                    && win["url"] == url
+                    && win["hash"] == hash
+            );
+            let exe = unzip(&bytes, "ct.exe")?;
+            ensure!(exe.starts_with(b"MZ"));
+            let pkg = fs::read(dir.join(format!("ct.{VERSION}.nupkg")))?;
+            ensure!(unzip(&pkg, "tools/ct.exe")? == exe);
+            ensure!(unzip(&pkg, "ct.nuspec")? == template("chocolatey/ct.nuspec.in")?.as_bytes());
+            ensure!(
+                String::from_utf8(unzip(&pkg, "tools/VERIFICATION.txt")?)?.contains(&digest(&exe))
+            );
+        } else {
+            ensure!(rb.contains(&format!("url \"{url}\"\n      sha256 \"{hash}\"")));
+            let exe = untar(&bytes, "ct", 0o755)?;
+            ensure!(untar(&bytes, "LICENSE.md", 0o644)? == LICENSE);
+            if key.starts_with("linux") {
+                let arch = if key == "linux_arm" { "arm64" } else { "amd64" };
+                ensure!(check_deb(&fs::read(dir.join(deb_name(arch)))?, arch)? == exe);
+            }
+        }
+    }
+    println!("Verified all five targets, Debian archives, NuGet, Scoop and Homebrew");
+    Ok(())
+}
+
+pub fn release_build(key: &str) -> Result<()> {
+    let (_, target) = TARGETS
+        .iter()
+        .find(|(k, _)| *k == key)
+        .context("unknown release target")?;
+    crate::cargo(&[
+        "build",
+        "--locked",
+        "--release",
+        "-p",
+        "ct",
+        "--target",
+        target,
+    ])?;
+    let path = std::env::current_dir()?.join(format!(
+        "target/{target}/release/ct{}",
+        std::env::consts::EXE_SUFFIX
+    ));
+    if key == "mac_arm" && cfg!(target_arch = "x86_64") {
+        // The Intel runner cannot execute the Apple Silicon binary.
+        ensure!(
+            fs::read(&path)?.starts_with(&[0xcf, 0xfa, 0xed, 0xfe, 12, 0, 0, 1]),
+            "expected arm64 Mach-O"
+        );
+    } else {
+        let work = tempfile::tempdir()?;
+        for args in [
+            &["fake", "--shape", "4,5,6"][..],
+            &["info", "phantom.nii.gz"],
+        ] {
+            crate::run(
+                std::process::Command::new(&path)
+                    .current_dir(work.path())
+                    .args(args),
+            )?;
+        }
+    }
+    build(key)
+}
+
+pub fn publish() -> Result<()> {
+    let tag = format!("ct-v{VERSION}");
+    ensure!(
+        std::env::var("GITHUB_REF_NAME")? == tag,
+        "tag does not match the package version"
+    );
+    verify()?;
+    let mut cmd = std::process::Command::new("gh");
+    cmd.current_dir(DIST).args([
+        "release",
+        "create",
+        &tag,
+        "--verify-tag",
+        "--generate-notes",
+        "SHA256SUMS",
+    ]);
+    for line in sums(Path::new(DIST))?.lines() {
+        cmd.arg(line.split_once("  ").context("missing checksum")?.1);
+    }
+    crate::run(&mut cmd)
+}
+
+/// Publish only a formula matching the actual public release binaries.
+pub fn publish_tap() -> Result<()> {
+    const PROJECT: &str = "ct-rust/ct-rust";
+    const TAP: &str = "ct-rust/homebrew-tap";
+    for repo in [PROJECT, TAP] {
+        let result = Command::new("gh")
+            .args([
+                "repo",
+                "view",
+                repo,
+                "--json",
+                "visibility",
+                "--jq",
+                ".visibility",
+            ])
+            .output()?;
+        ensure!(
+            result.status.success() && result.stdout.trim_ascii() == b"PUBLIC",
+            "expected an accessible public repository at {repo}"
+        );
+    }
+    let tag = format!("ct-v{VERSION}");
+    let release = Command::new("gh")
+        .args([
+            "release", "view", &tag, "--repo", PROJECT, "--json", "isDraft", "--jq", ".isDraft",
+        ])
+        .output()?;
+    ensure!(
+        release.status.success() && release.stdout.trim_ascii() == b"false",
+        "publish {tag} before updating the tap"
+    );
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    crate::run(
+        Command::new("gh")
+            .args(["release", "download", &tag, "--repo", PROJECT, "--dir"])
+            .arg(dir)
+            .args([
+                "--pattern",
+                "ct.rb",
+                "--pattern",
+                "*.tar.gz",
+                "--pattern",
+                "SHA256SUMS",
+            ]),
+    )?;
+    let formula = checked_formula(dir)?;
+    let tap = dir.join("homebrew-tap");
+    crate::run(Command::new("gh").args(["repo", "clone", TAP]).arg(&tap))?;
+    commit_formula(&tap, &formula, false)?;
+    crate::run(
+        Command::new("git")
+            .current_dir(tap)
+            .args(["push", "origin", "HEAD"]),
+    )
+}
+
+fn checked_formula(dir: &Path) -> Result<String> {
+    let expected = manifest(dir, "homebrew/ct.rb.in")?;
+    ensure!(
+        fs::read_to_string(dir.join("ct.rb"))? == expected,
+        "released formula differs from the template or published binaries"
+    );
+    let sums = fs::read_to_string(dir.join("SHA256SUMS"))?;
+    let files = TARGETS
+        .iter()
+        .filter(|(key, _)| *key != "windows")
+        .map(|(_, target)| archive(target));
+    for file in files.chain(["ct.rb".to_owned()]) {
+        let hash = digest(&fs::read(dir.join(&file))?);
+        let line = format!("{hash}  {file}");
+        ensure!(
+            sums.lines().any(|s| s == line),
+            "release checksum mismatch for {file}"
+        );
+    }
+    Ok(expected)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn local_archive_urls_are_literal() -> Result<()> {
+        assert_eq!(
+            file_url(Path::new("/tmp/ct #1/é?%.tar.gz"))?,
+            "file:///tmp/ct%20%231/%C3%A9%3F%25.tar.gz"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn public_tap_requires_matching_binaries_and_formula() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path();
+        for (_, target) in TARGETS {
+            fs::write(dir.join(archive(target)), target)?;
+        }
+        for arch in ARCHES {
+            fs::write(dir.join(deb_name(arch)), arch)?;
+        }
+        fs::write(dir.join(format!("ct.{VERSION}.nupkg")), "example")?;
+        fs::write(dir.join("ct.json"), "{}")?;
+        let formula = manifest(dir, "homebrew/ct.rb.in")?;
+        assert_eq!(
+            formula
+                .matches("url \"https://github.com/ct-rust/ct-rust/releases/")
+                .count(),
+            4
+        );
+        fs::write(dir.join("ct.rb"), &formula)?;
+        fs::write(dir.join("SHA256SUMS"), sums(dir)?)?;
+        assert_eq!(checked_formula(dir)?, formula);
+        fs::write(dir.join("ct.rb"), "local build")?;
+        assert!(checked_formula(dir).is_err());
+        fs::write(dir.join("ct.rb"), formula)?;
+        fs::write(dir.join(archive(TARGETS[0].1)), "different")?;
+        assert!(checked_formula(dir).is_err());
+        Ok(())
+    }
+    #[test]
+    fn deb_roundtrip_and_wrong_architecture() -> Result<()> {
+        let data = deb("arm64", b"sample")?;
+        assert_eq!(check_deb(&data, "arm64")?, b"sample");
+        assert!(check_deb(&data, "amd64").is_err());
+        assert!(check_deb(&data[..128], "arm64").is_err());
+        Ok(())
+    }
+    #[test]
+    fn chocolatey_contains_executable_and_digest() -> Result<()> {
+        let data = nupkg(b"MZtest", "test.zip")?;
+        assert_eq!(unzip(&data, "tools/ct.exe")?, b"MZtest");
+        assert!(
+            String::from_utf8(unzip(&data, "tools/VERIFICATION.txt")?)?
+                .contains(&digest(b"MZtest"))
+        );
+        Ok(())
+    }
+}

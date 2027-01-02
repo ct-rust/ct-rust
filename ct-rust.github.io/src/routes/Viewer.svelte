@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { dimensions, renderSlice, slabSize, type Plane, type Projection } from '../window';
+  import { dimensions, renderPreview, slabSize, type Overlay, type Plane, type Projection } from '../window';
   const presets = [
     { label: 'Full', center: 0, width: 2100 },
     { label: 'Low', center: -500, width: 1200 },
@@ -8,8 +8,9 @@
     { label: 'High', center: 500, width: 1500 }
   ];
   let { slice = $bindable(), center = $bindable(), width = $bindable(),
-    plane = $bindable(), projection = $bindable() }:
-    { slice: number; center: number; width: number; plane: Plane; projection: Projection } = $props();
+    plane = $bindable(), projection = $bindable(), overlay = $bindable() }:
+    { slice: number; center: number; width: number; plane: Plane; projection: Projection; overlay: Overlay } = $props();
+  const overlays: Record<Overlay, string> = { off: 'Off', high: '≥ 300 HU', band: '300–700 HU' };
   const planes: Plane[] = ['xy', 'xz', 'yz'];
   const views: Projection[] = ['single', 'max', 'min', 'mean'];
   const size = $derived(dimensions(plane));
@@ -36,8 +37,7 @@
     const context = canvas.getContext('2d');
     if (!context) { failed = true; return; }
     const image = context.createImageData(128, size.rows);
-    const pixels = renderSlice(volume, slice, center, width, plane, projection);
-    pixels.forEach((value, i) => image.data.set([value, value, value, 255], i * 4));
+    image.data.set(renderPreview(volume, slice, center, width, plane, projection, overlay));
     context.putImageData(image,0,0);
   });
 </script>
@@ -45,7 +45,7 @@
 <figure>
   <div class="bar"><strong><i></i> Synthetic phantom</strong><span>CT-FAKE / 42</span></div>
   <div class="field">
-    <canvas bind:this={canvas} width="128" height={size.rows} aria-label={`${plane.toUpperCase()} view of a synthetic CT phantom`}></canvas>
+    <canvas bind:this={canvas} width="128" height={size.rows} aria-label={`${plane.toUpperCase()} view of a synthetic CT phantom. Overlay ${overlays[overlay]}`}></canvas>
     {#if !volume || failed}<p>{failed ? 'Preview unavailable' : 'Loading slices…'}</p>{/if}
     <span class="top">{plane.toUpperCase()}<br/>128 × {size.rows}</span>
     <span class="bottom">C {center}<br/>W {width}</span>
@@ -71,6 +71,13 @@
         <button aria-pressed={center===preset.center} onclick={() => {center=preset.center; width=preset.width;}}>{preset.label}</button>
       {/each}
     </div>
+    <label class="overlay">Highlight{projection === 'single' ? '' : ' on any slice'}
+      <select bind:value={overlay}>
+        {#each Object.entries(overlays) as [mode, label]}
+          <option value={mode}>{label}</option>
+        {/each}
+      </select>
+    </label>
   </figcaption>
 </figure>
 
@@ -87,7 +94,10 @@
   .bottom { right:20px; bottom:16px; text-align:right }
   .field p { position:absolute; color:white }
   figcaption { padding:18px 22px 22px }
-  input { accent-color:#ff814f; flex:1; min-width:0; cursor:pointer }
+  input { accent-color:#ff814f; cursor:pointer }
+  input[type=range] { flex:1; min-width:0 }
+  .overlay { display:flex; align-items:center; gap:9px; margin-top:14px; cursor:pointer; color:#e2eae9 }
+  select { margin-left:auto; color:inherit; font:inherit; background:#303c3d; padding:7px; border:1px solid #728483; border-radius:5px; cursor:pointer }
   .presets { display:grid; grid-template-columns:repeat(4,1fr); margin-top:10px; gap:6px }
   .axes { grid-template-columns:repeat(3,1fr) }
   button { color:#e2eae9; padding:8px 0; background:#303c3d; border:none; font:inherit; cursor:pointer; border-radius:5px }

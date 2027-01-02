@@ -10,8 +10,12 @@ pub enum Error {
     Length,
     NonFinite,
     InvalidWindow,
+    InvalidThresholdRange,
+    SeedOutOfBounds,
+    SeedOnBackground,
     SliceOutOfBounds,
     GridMismatch,
+    CropMismatch,
     InvalidGeometry,
     InvalidMask,
     EmptyMask,
@@ -25,12 +29,18 @@ impl fmt::Display for Error {
             }
             Self::Length => "voxel count does not match dimensions",
             Self::InvalidWindow => "expected finite window center and width of at least one",
+            Self::InvalidThresholdRange => "upper threshold must be at least the lower threshold",
+            Self::SeedOutOfBounds => "seed coordinates are outside the mask",
+            Self::SeedOnBackground => "seed must select a foreground voxel in the mask",
             Self::SliceOutOfBounds => "slice or slab outside the selected volume axis",
             Self::InvalidGeometry => {
                 "expected an invertible spatial transform, known units and positive finite spacing"
             }
             Self::GridMismatch => {
                 "image and mask must have identical dimensions and spatial geometry"
+            }
+            Self::CropMismatch => {
+                "cropped mask does not match the expected grid, check the original mask and margin"
             }
             Self::InvalidMask => "mask values must be zero or one",
             Self::EmptyMask => "mask selects no voxels",
