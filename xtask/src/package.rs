@@ -255,7 +255,7 @@ pub fn windows_packages(dir: &Path, out: &Path) -> Result<()> {
 }
 
 /// Inspect public moderation evidence without installing the package.
-pub fn review_chocolatey(version: &str) -> Result<()> {
+pub fn review_chocolatey(version: &str, scan: bool) -> Result<()> {
     ensure!(version == VERSION || version == "0.1.1", "unknown release");
     let download = |url: &str| -> Result<Vec<u8>> {
         let response = Command::new("curl")
@@ -280,57 +280,65 @@ pub fn review_chocolatey(version: &str) -> Result<()> {
         );
         Ok(response.stdout)
     };
-    let page = format!("https://community.chocolatey.org/packages/ct/{version}");
-    match download(&page) {
-        Ok(html) => {
-            // Only print short, printable excerpts from the public scan panel.
-            let html = String::from_utf8_lossy(&html);
-            let mut context: usize = 0;
-            let panel = html.lines().filter(|line| {
-                let lower = line.to_ascii_lowercase();
-                if lower.contains("scan testing resulted")
-                    || lower.contains("automated virus scanning")
-                {
-                    context = 9;
-                }
-                context = context.saturating_sub(1);
-                context > 0
-                    || [
-                        "virustotal",
-                        "virus scan",
-                        "positives",
-                        "ct.exe",
-                        "flagged",
-                        "awaiting moderation",
-                        "waiting for maintainer",
-                        "action required",
-                    ]
-                    .iter()
-                    .any(|key| lower.contains(key))
-            });
-            for line in panel.take(50) {
-                let excerpt: String = line
-                    .trim()
-                    .chars()
-                    .filter(|c| c.is_ascii_graphic() || *c == ' ')
-                    .take(480)
-                    .collect();
-                println!("Package page | {excerpt}");
-            }
-        }
-        Err(err) => eprintln!("Scan panel unavailable: {err}"),
-    }
-    let feed = download(&format!(
-        "https://community.chocolatey.org/api/v2/package/ct/{version}"
-    ))?;
     let release = format!("https://github.com/ct-rust/ct-rust/releases/download/ct-v{version}");
+    // The first community submission differed from the original NuGet
+    // archive. Check that exact submission in both review modes.
+    let submitted = version == "0.1.1" || !scan;
+    let package_url = if submitted {
+        format!("https://community.chocolatey.org/api/v2/package/ct/{version}")
+    } else {
+        format!("{release}/ct.{version}.nupkg")
+    };
+    if submitted {
+        let page = format!("https://community.chocolatey.org/packages/ct/{version}");
+        match download(&page) {
+            Ok(html) => {
+                // Only print short, printable excerpts from the public scan panel.
+                let html = String::from_utf8_lossy(&html);
+                let mut context: usize = 0;
+                let panel = html.lines().filter(|line| {
+                    let lower = line.to_ascii_lowercase();
+                    if lower.contains("scan testing resulted")
+                        || lower.contains("automated virus scanning")
+                    {
+                        context = 9;
+                    }
+                    context = context.saturating_sub(1);
+                    context > 0
+                        || [
+                            "virustotal",
+                            "virus scan",
+                            "positives",
+                            "ct.exe",
+                            "flagged",
+                            "awaiting moderation",
+                            "waiting for maintainer",
+                            "action required",
+                        ]
+                        .iter()
+                        .any(|key| lower.contains(key))
+                });
+                for line in panel.take(50) {
+                    let excerpt: String = line
+                        .trim()
+                        .chars()
+                        .filter(|c| c.is_ascii_graphic() || *c == ' ')
+                        .take(480)
+                        .collect();
+                    println!("Package page | {excerpt}");
+                }
+            }
+            Err(err) => eprintln!("Scan panel unavailable: {err}"),
+        }
+    }
+    let feed = download(&package_url)?;
     let name = format!("ct-{version}-{WINDOWS}.zip");
     let zip = download(&format!("{release}/{name}"))?;
     let checksums = String::from_utf8(download(&format!("{release}/SHA256SUMS"))?)?;
     let zip_hash = digest(&zip);
     let package_hash = digest(&feed);
     println!("Windows ZIP SHA-256 {zip_hash}");
-    println!("Chocolatey feed SHA-256 {package_hash}");
+    println!("{package_url} SHA-256 {package_hash}");
     ensure!(
         checksums
             .lines()
@@ -349,13 +357,33 @@ pub fn review_chocolatey(version: &str) -> Result<()> {
             checksums
                 .lines()
                 .any(|s| s == format!("{package_hash}  ct.{version}.nupkg")),
-            "feed differs from the release archive"
+            "package differs from the release archive"
         );
     }
     let exe = unzip(&zip, "ct.exe")?;
     ensure!(unzip(&feed, "tools/ct.exe")? == exe, "executable mismatch");
     println!("Identical ct.exe SHA-256 {}", digest(&exe));
     println!("This verifies file identity only. Review the scanner findings separately.");
+    if scan {
+        let dir = tempfile::tempdir()?;
+        let files = [("ct.exe", &exe), ("ct.nupkg", &feed), ("ct.zip", &zip)];
+        for (name, bytes) in files {
+            fs::write(dir.path().join(name), bytes)?;
+        }
+        let defender = Path::new(&std::env::var_os("ProgramFiles").context("requires Windows")?)
+            .join("Windows Defender/MpCmdRun.exe");
+        crate::run(
+            Command::new(defender)
+                .args(["-Scan", "-ScanType", "3", "-File"])
+                .arg(dir.path()),
+        )?;
+        for (name, bytes) in files {
+            ensure!(
+                fs::read(dir.path().join(name))? == *bytes,
+                "file changed during scan: {name}"
+            );
+        }
+    }
     Ok(())
 }
 

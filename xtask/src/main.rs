@@ -65,7 +65,8 @@ fn main() -> Result<()> {
             package::windows_packages(Path::new(package::DIST), Path::new("target/windows"))
         }
         ["catalog", source] => package::catalog(source),
-        ["review-chocolatey", version] => package::review_chocolatey(version),
+        ["review-chocolatey", version] => package::review_chocolatey(version, false),
+        ["scan-windows", version] => package::review_chocolatey(version, true),
         ["test-installed"] => package::smoke_test(Path::new("ct")),
         ["homebrew-local"] => package::homebrew_local(),
         ["publish-tap"] => package::publish_tap(),

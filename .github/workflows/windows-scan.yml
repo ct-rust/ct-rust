@@ -1,0 +1,39 @@
+name: Check Windows files with Microsoft Defender
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Check the 0.1.1 community submission or the current release
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: stable
+      - name: Refresh and record Microsoft Defender definitions
+        shell: powershell
+        run: |
+          Update-MpSignature
+          Get-MpComputerStatus | Select-Object AMServiceEnabled,AntivirusEnabled,AntivirusSignatureVersion,AntivirusSignatureLastUpdated
+      - name: Verify both archives and scan the files without running CT
+        env:
+          CT_VERSION: ${{ inputs.version }}
+        run: cargo xtask scan-windows "$env:CT_VERSION"
+      - name: Report any detections on the isolated runner
+        if: always()
+        shell: powershell
+        run: |
+          $findings = Get-MpThreatDetection
+          if ($findings) {
+            $findings | Select-Object ThreatID,InitialDetectionTime,Resources
+            throw 'Microsoft Defender recorded detections'
+          }
