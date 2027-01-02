@@ -9,6 +9,9 @@ Use Node 26 and pnpm. Run `pnpm install --frozen-lockfile`, then `pnpm dev`.
 Run `pnpm check` for Svelte diagnostics and viewer tests. `pnpm build`
 prerenders the site under `build/` with SvelteKit 3 and the static adapter.
 The site uses Lily Design System's Svelte headless components.
+Run `pnpm test:browser` after the build with Google Chrome installed.
+It exercises the preview at desktop and mobile widths and checks that
+the command example follows the viewer controls.
 
 ## Synthetic viewer
 
@@ -31,5 +34,9 @@ a portable Git bundle beside it. `make github-pages` uses GitHub CLI and
 SSH to publish to `ct-rust/ct-rust.github.io`. It creates the public repo
 and enables Pages via Actions on first publication. Subsequent updates
 use normal fast-forward pushes. Keep edits in the workspace.
+
+After deployment, `node tests/deployed.ts` checks the public viewer HTML,
+installation commands and SEG download. It compares the published phantom
+with the exact bytes used by the local viewer tests.
 
 Adapted from the MRI Rust site infrastructure under the [MIT license](LICENSE.md).

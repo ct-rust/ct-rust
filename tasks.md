@@ -1,5 +1,14 @@
 # CT Rust feature assessment
 
+## Documentation
+
+- [x] Publish the [SvelteKit viewer](https://ct-rust.github.io/) from
+  [ct-rust/ct-rust.github.io](https://github.com/ct-rust/ct-rust.github.io).
+  [Verify the deployment](https://github.com/ct-rust/ct-rust.github.io/actions/runs/53307191719/job/165086334176)
+  including the phantom, Windows install command and SEG sample download.
+- [x] Exercise the production viewer in Chrome at 1280 and 375 pixels.
+  Check the canvas, slice controls, overlay and matching CLI output.
+
 ## Windows distribution
 
 - [x] Build Chocolatey `ct` and WinGet `ct-rust.ct` from the same verified

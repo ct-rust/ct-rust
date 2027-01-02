@@ -166,11 +166,13 @@ ct resample region.nii.gz labels.nii.gz --spacing 1 --labels</code></pre>
     <div>
       <p class="eyebrow">Installation</p>
       <h2>Package channels</h2>
-      <p>Install from the <a href="https://github.com/ct-rust/homebrew-tap">public Homebrew tap</a> on macOS or Linux, or use Cargo from the checkout. Chocolatey, Scoop and APT require a configured package source.</p>
+      <p>Use the <a href="https://github.com/ct-rust/homebrew-tap">public Homebrew tap</a> on macOS or Linux. For a source build, run the Cargo command in the workspace.</p>
+      <p>On Windows x64, use the versioned Chocolatey command in an elevated PowerShell session. The default listing and the <a href="https://github.com/microsoft/winget-pkgs/pull/525948">WinGet submission</a> are under review.</p>
+      <p>Scoop and APT require a configured package source.</p>
       <p><a href={repo+'/blob/main/INSTALL.md'}>Read the installation guide ↗</a></p>
     </div>
     <dl>
-      {#each [['Cargo','cargo install --locked --path ct'],['Homebrew','brew install ct-rust/tap/ct'],['Chocolatey','choco install ct'],['Scoop','scoop install ct'],['APT','sudo apt install ct']] as [tool,cmd]}
+      {#each [['Cargo','cargo install --locked --path ct'],['Homebrew','brew install ct-rust/tap/ct'],['Chocolatey','choco install ct --version=0.1.1 --source https://community.chocolatey.org/api/v2/'],['Scoop','scoop install ct'],['APT','sudo apt install ct']] as [tool,cmd]}
         <div><dt>{tool}</dt><dd><code>{cmd}</code></dd></div>
       {/each}
     </dl>

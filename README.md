@@ -1,7 +1,7 @@
 # CT Rust
 
 Read, write, and process 3D computed tomography images in Rust. Start with a
-synthetic phantom and inspect the result in the [interactive documentation](ct-rust.github.io/).
+synthetic phantom and inspect the result in the [interactive documentation](https://ct-rust.github.io/).
 
 Install from the [public Homebrew tap](https://github.com/ct-rust/homebrew-tap)
 on macOS or Linux.
